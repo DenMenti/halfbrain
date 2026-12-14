@@ -419,6 +419,37 @@ function renderHeader() {
   $('#other-avail').textContent = state.otherOn ? 'disponibile' : 'non disponibile';
   $('#other-online').textContent = state.otherOnline ? 'online' : 'offline';
   $('#other-dot').classList.toggle('online', state.otherOnline);
+  liveIcon();
+  updateBadge();
+}
+
+/* ---------- icona viva (Chrome) e pallino dei non letti (iPhone) ---------- */
+// L'icona della scheda mostra sempre le due metà; numero e pallino solo quando sei su ON.
+let favLink = null;
+function liveIcon() {
+  const on = '#ff6a3d', off = '#34313b';
+  const g = state.myOn && state.otherOn ? 0 : 3;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    + '<rect width="100" height="100" rx="22" fill="#111014"/>'
+    + '<path d="M' + (47.5 - g) + ' 19 A31 31 0 0 0 ' + (47.5 - g) + ' 81 Z" fill="' + (state.myOn ? on : off) + '"/>'
+    + '<path d="M' + (52.5 + g) + ' 19 A31 31 0 0 1 ' + (52.5 + g) + ' 81 Z" fill="' + (state.otherOn ? on : off) + '"/>'
+    + '</svg>';
+  if (!favLink) {
+    document.querySelectorAll('link[rel="icon"]').forEach(n => n.remove());
+    favLink = document.createElement('link');
+    favLink.rel = 'icon';
+    favLink.type = 'image/svg+xml';
+    document.head.append(favLink);
+  }
+  favLink.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+function updateBadge() {
+  const n = state.myOn && state.brain
+    ? [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m)).length
+    : 0;
+  document.title = n && document.visibilityState !== 'visible' ? '(' + n + ') halfbrain' : 'halfbrain';
+  if ('setAppBadge' in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
 /* ---------- messaggi ---------- */
@@ -449,6 +480,7 @@ function renderMessages(forceBottom = false) {
 
   $('#empty').hidden = msgs.length > 0;
   if (nearBottom) scrollToBottom();
+  updateBadge();
 }
 
 function buildMsg(m) {
@@ -872,6 +904,7 @@ async function dissolved(message) {
 document.addEventListener('visibilitychange', async () => {
   if (!state.channel) return;
   markVisible(document.visibilityState === 'visible');
+  updateBadge();
   if (document.visibilityState === 'visible') {
     fitViewport();
     await trackMe();
