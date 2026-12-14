@@ -6,7 +6,7 @@ self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { /* testo semplice */ }
   const jobs = [self.registration.showNotification(d.title || 'halfbrain', {
-    body: d.body || "L'altra metà ti ha scritto",
+    body: d.body || '',
     icon: 'icon-192.png',
     badge: 'icon-192.png',
     tag: 'halfbrain',
