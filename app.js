@@ -27,9 +27,26 @@ document.body.insertAdjacentHTML('afterbegin', `
   <p class="err" id="intro-err"></p>
 </section>
 
+<section class="screen center" id="s-side">
+  <h1>Quale metà sei?</h1>
+  <p class="tag">Questo cervello esiste già. Dimmi chi sei, così questo dispositivo si collega alla metà giusta.</p>
+  <div class="sides">
+    <button class="side" id="b-side-a">
+      <svg class="logo" width="64" height="64" viewBox="0 0 100 100">${HALVES(true, false)}</svg>
+      <span>Ho creato io il cervello</span>
+    </button>
+    <button class="side" id="b-side-b">
+      <svg class="logo" width="64" height="64" viewBox="0 0 100 100">${HALVES(false, true)}</svg>
+      <span>Sono l'altra metà</span>
+    </button>
+  </div>
+  <button class="btn quiet" id="b-side-back">Indietro</button>
+  <p class="err" id="side-err"></p>
+</section>
+
 <section class="screen center" id="s-wait">
   <svg class="logo pulse" width="96" height="96" viewBox="0 0 100 100">${HALVES(true, false)}</svg>
-  <p class="tag">Ci sei. Manca l'altra metà: deve scrivere la stessa password.</p>
+  <p class="tag">Ci sei. Manca l'altra metà: deve scrivere la stessa password e scegliere «Sono l'altra metà».</p>
   <div class="stack"><button class="btn quiet" id="b-cancel">Annulla</button></div>
   <p class="err" id="wait-err"></p>
 </section>
@@ -63,7 +80,21 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="credit">POWERED BY GIPHY</div>
   </div>
 
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-card">
+      <div class="emojis" id="emojis"></div>
+      <div class="actions">
+        <button id="a-reply">Rispondi</button>
+        <button id="a-copy">Copia</button>
+      </div>
+    </div>
+  </div>
+
   <footer>
+    <div class="replying" id="replying" hidden>
+      <div><b>Rispondi a</b><span id="replying-text"></span></div>
+      <button id="b-unreply" aria-label="Annulla risposta">✕</button>
+    </div>
     <div class="chip" id="chip" hidden>
       <span id="chip-name"></span>
       <button id="b-unattach" aria-label="Rimuovi allegato">✕</button>
@@ -83,11 +114,13 @@ const configured = !!CFG.url && !!CFG.key && !/XXXX|INCOLLA/.test(CFG.url + CFG.
 const sb = configured ? createClient(CFG.url, CFG.key) : null;
 
 const state = {
-  uid: null, brain: null, channel: null,
+  uid: null, side: null, brain: null, channel: null, pendingHash: null,
   messages: new Map(), nodes: new Map(), urls: new Map(),
+  reactions: new Map(),   // id messaggio -> Map(metà 'a'|'b' -> emoji)
   myOn: false, otherOn: false, otherOnline: false,
-  pendingFile: null, sending: false,
+  pendingFile: null, sending: false, replyTo: null, sheetFor: null,
 };
+const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
 /* ---------- iPhone: proporzioni fisse anche con la tastiera aperta ---------- */
 function fitViewport() {
@@ -116,7 +149,8 @@ function err(where, e) {
   $(where).textContent = /anonymous/i.test(msg) ? 'Accessi anonimi non attivi su Supabase.' : msg;
   console.error(e);
 }
-const isMine = m => m.sender === state.uid;
+// "mio" = della mia metà, da qualsiasi dispositivo
+const isMine = m => (m.side ? m.side === state.side : m.sender === state.uid);
 const isExpired = m => m.read_at && Date.now() - Date.parse(m.read_at) >= TTL_MS;
 function fmtLeft(ms) {
   const m = Math.max(0, Math.ceil(ms / 60000));
@@ -159,12 +193,35 @@ async function boot() {
     }
     state.uid = session.user.id;
 
-    const { data: brains, error } = await sb.from('brains').select('*')
-      .order('created_at', { ascending: false }).limit(1);
+    const { data: rows, error } = await sb.from('members').select('side, brains(*)')
+      .eq('user_id', state.uid).order('created_at', { ascending: false }).limit(1);
     if (error) throw error;
-    if (brains.length) return enterBrain(brains[0]);
+    if (rows.length && rows[0].brains) return enterBrain(rows[0].brains, rows[0].side);
   } catch (e) { err('#intro-err', e); }
 }
+
+async function enter(hash, side = null) {
+  const { data, error } = await sb.rpc('enter_brain', { p_hash: hash, p_side: side });
+  if (error) {
+    if (/SCEGLI_META/.test(error.message)) {
+      state.pendingHash = hash;
+      $('#side-err').textContent = '';
+      show('s-side');
+      return;
+    }
+    throw error;
+  }
+  state.pendingHash = null;
+  enterBrain(data.brain, data.side);
+}
+
+async function chooseSide(side) {
+  try { await enter(state.pendingHash, side); }
+  catch (e) { err('#side-err', e); }
+}
+$('#b-side-a').onclick = () => chooseSide('a');
+$('#b-side-b').onclick = () => chooseSide('b');
+$('#b-side-back').onclick = () => { state.pendingHash = null; show('s-intro'); };
 
 $('#b-eye').onclick = () => {
   const f = $('#pw');
@@ -180,18 +237,18 @@ $('#pw-form').onsubmit = async e => {
   $('#b-enter').disabled = true;
   $('#intro-err').textContent = '';
   try {
-    const { data, error } = await sb.rpc('enter_brain', { p_hash: await passHash(pw) });
-    if (error) throw error;
-    $('#pw').value = '';
+    const hash = await passHash(pw);
     $('#pw').blur();
-    enterBrain(data);
+    await enter(hash);
+    $('#pw').value = '';
   } catch (e2) { err('#intro-err', e2); }
   finally { $('#b-enter').disabled = false; }
 };
 
 /* ---------- cervello ---------- */
-function enterBrain(brain) {
+function enterBrain(brain, side) {
   state.brain = brain;
+  state.side = side;
   subscribe();
   if (brain.half_b) startChat();
   else show('s-wait');
@@ -202,7 +259,9 @@ function subscribe() {
   const ch = sb.channel('brain:' + id, { config: { presence: { key: state.uid } } });
 
   ch.on('presence', { event: 'sync' }, () => {
-      state.otherOnline = Object.keys(ch.presenceState()).some(k => k !== state.uid);
+      // online se almeno un dispositivo dell'altra metà ha l'app aperta
+      state.otherOnline = Object.values(ch.presenceState()).flat()
+        .some(p => p.side && p.side !== state.side);
       renderHeader();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'brains', filter: `id=eq.${id}` }, p => {
@@ -218,10 +277,15 @@ function subscribe() {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, p => {
       if (p.old?.id && state.messages.delete(p.old.id)) renderMessages();
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'status', filter: `brain_id=eq.${id}` }, onStatus)
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'status', filter: `brain_id=eq.${id}` }, onStatus)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reactions', filter: `brain_id=eq.${id}` }, p => setReaction(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'reactions', filter: `brain_id=eq.${id}` }, p => setReaction(p.new))
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'reactions' }, p => {
+      if (p.old?.message_id && p.old?.side) setReaction({ ...p.old, emoji: null });
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .subscribe(async s => {
-      if (s === 'SUBSCRIBED' && document.visibilityState === 'visible') await ch.track({ at: Date.now() });
+      if (s === 'SUBSCRIBED' && document.visibilityState === 'visible') await trackMe();
     });
 
   state.channel = ch;
@@ -232,8 +296,10 @@ function onMsg(p) {
   renderMessages();
   markRead();
 }
+const trackMe = () => state.channel?.track({ side: state.side, at: Date.now() });
+
 function onStatus(p) {
-  if (p.new.user_id === state.uid) state.myOn = p.new.available;
+  if (p.new.side === state.side) state.myOn = p.new.available;
   else state.otherOn = p.new.available;
   renderHeader();
 }
@@ -241,7 +307,7 @@ function onStatus(p) {
 async function startChat() {
   show('s-chat');
   $('#b-gif').hidden = !CFG.giphy;
-  await Promise.all([loadStatus(), loadMessages()]);
+  await Promise.all([loadStatus(), loadMessages(), loadReactions()]);
   renderHeader();
   renderMessages(true);
   markRead();
@@ -249,12 +315,9 @@ async function startChat() {
 }
 
 async function loadStatus() {
-  const { data } = await sb.from('status').select('*').eq('brain_id', state.brain.id);
-  const mine = data?.find(s => s.user_id === state.uid);
-  const other = data?.find(s => s.user_id !== state.uid);
-  state.otherOn = !!other?.available;
-  if (mine) state.myOn = mine.available;
-  else await sb.from('status').upsert({ brain_id: state.brain.id, user_id: state.uid, available: false });
+  const { data } = await sb.from('half_status').select('*').eq('brain_id', state.brain.id);
+  state.myOn = !!data?.find(s => s.side === state.side)?.available;
+  state.otherOn = !!data?.find(s => s.side !== state.side)?.available;
 }
 
 async function loadMessages() {
@@ -264,15 +327,35 @@ async function loadMessages() {
   state.messages = new Map(data.map(m => [m.id, m]));
 }
 
+async function loadReactions() {
+  const { data, error } = await sb.from('reactions').select('*').eq('brain_id', state.brain.id);
+  if (error) return console.error(error);
+  state.reactions = new Map();
+  for (const r of data) setReaction(r, false);
+}
+
+function setReaction(r, render = true) {
+  let per = state.reactions.get(r.message_id);
+  if (!per) { per = new Map(); state.reactions.set(r.message_id, per); }
+  if (r.emoji) per.set(r.side, r.emoji); else per.delete(r.side);
+  if (render) renderMessages();
+}
+
+async function react(messageId, emoji) {
+  const mine = state.reactions.get(messageId)?.get(state.side);
+  const next = mine === emoji ? null : emoji;   // stessa emoji = la togli
+  setReaction({ message_id: messageId, side: state.side, emoji: next });
+  navigator.vibrate?.(10);
+  const { error } = await sb.rpc('react_to', { p_message: messageId, p_emoji: next });
+  if (error) { console.error(error); setReaction({ message_id: messageId, side: state.side, emoji: mine || null }); }
+}
+
 /* ---------- on/off e intestazione ---------- */
 $('#b-toggle').onclick = async () => {
   state.myOn = !state.myOn;
   renderHeader();
   navigator.vibrate?.(10);
-  const { error } = await sb.from('status').upsert({
-    brain_id: state.brain.id, user_id: state.uid,
-    available: state.myOn, updated_at: new Date().toISOString(),
-  });
+  const { error } = await sb.rpc('set_available', { p_brain: state.brain.id, p_on: state.myOn });
   if (error) { state.myOn = !state.myOn; renderHeader(); console.error(error); }
 };
 
@@ -318,6 +401,13 @@ function renderMessages(forceBottom = false) {
 function buildMsg(m) {
   const el = document.createElement('div');
   el.className = 'msg ' + (isMine(m) ? 'mine' : 'theirs');
+  el.dataset.id = m.id;
+
+  const quote = document.createElement('button');
+  quote.className = 'quote';
+  quote.hidden = true;
+  quote.onclick = () => jumpTo(el.dataset.replyTo);
+  el.append(quote);
 
   if (m.gif_url && GIF_RE.test(m.gif_url)) {
     const img = document.createElement('img');
@@ -352,6 +442,12 @@ function buildMsg(m) {
     t.textContent = m.body;
     el.append(t);
   }
+  const reacts = document.createElement('div');
+  reacts.className = 'reacts';
+  reacts.hidden = true;
+  reacts.onclick = () => openSheet(m.id);
+  el.append(reacts);
+
   const meta = document.createElement('div');
   meta.className = 'meta';
   meta.innerHTML = '<span class="fuse" hidden><i></i></span><span class="lbl"></span>';
@@ -359,7 +455,54 @@ function buildMsg(m) {
   return el;
 }
 
+/* Breve anteprima di un messaggio, per le citazioni */
+function snippet(m) {
+  if (!m || isExpired(m)) return null;
+  if (m.body) return m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body;
+  if (m.gif_url) return 'GIF';
+  if (m.file_path) return (m.file_type || '').startsWith('image/') ? 'Foto' : (m.file_name || 'File');
+  return '';
+}
+
+function updateQuote(el, m) {
+  const q = el.querySelector('.quote');
+  if (!m.reply_to && !el.dataset.replyTo) { q.hidden = true; return; }
+  if (m.reply_to) el.dataset.replyTo = m.reply_to;
+  const orig = state.messages.get(el.dataset.replyTo);
+  const text = m.reply_to ? snippet(orig) : null;
+  const who = orig ? (isMine(orig) ? 'Tu' : 'L\'altra metà') : '';
+  q.hidden = false;
+  q.classList.toggle('gone', text == null);
+  q.innerHTML = '<b></b><span></span>';
+  q.firstChild.textContent = text == null ? '' : who;
+  q.lastChild.textContent = text == null ? 'Messaggio sparito' : text;
+}
+
+function updateReacts(el, m) {
+  const box = el.querySelector('.reacts');
+  const per = state.reactions.get(m.id);
+  const list = per ? [...per.entries()] : [];
+  box.hidden = !list.length;
+  box.replaceChildren(...list.map(([side, e]) => {
+    const s = document.createElement('span');
+    s.textContent = e;
+    if (side === state.side) s.className = 'me';
+    return s;
+  }));
+}
+
+function jumpTo(id) {
+  const target = id && state.nodes.get(id);
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  target.classList.remove('flash');
+  void target.offsetWidth;
+  target.classList.add('flash');
+}
+
 function updateMeta(el, m) {
+  updateQuote(el, m);
+  updateReacts(el, m);
   const lbl = el.querySelector('.lbl');
   const fuse = el.querySelector('.fuse');
   if (m.read_at) {
@@ -439,12 +582,14 @@ async function send(extra = {}) {
       if (error) throw error;
       fields = { file_path: path, file_name: file.name, file_type: file.type || null, file_size: file.size };
     }
+    if (state.replyTo && state.messages.has(state.replyTo)) fields.reply_to = state.replyTo;
     const { data, error } = await sb.from('messages')
       .insert({ brain_id: state.brain.id, body: text || null, ...fields })
       .select().single();
     if (error) throw error;
 
     state.messages.set(data.id, data);
+    setReply(null);
     if (!extra.gif_url) {
       input.value = '';
       autoGrow();
@@ -522,6 +667,83 @@ async function loadGifs(q) {
   }
 }
 
+/* ---------- reazioni e citazioni: tieni premuto o doppio tocco ---------- */
+$('#emojis').replaceChildren(...EMOJIS.map(e => {
+  const b = document.createElement('button');
+  b.textContent = e;
+  b.onclick = () => { const id = state.sheetFor; closeSheet(); react(id, e); };
+  return b;
+}));
+
+function openSheet(id) {
+  const m = state.messages.get(id);
+  if (!m) return;
+  state.sheetFor = id;
+  const mine = state.reactions.get(id)?.get(state.side);
+  [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
+  $('#a-copy').hidden = !m.body;
+  input.blur();
+  $('#sheet').hidden = false;
+  navigator.vibrate?.(12);
+}
+function closeSheet() { $('#sheet').hidden = true; state.sheetFor = null; }
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+
+$('#a-reply').onclick = () => {
+  const id = state.sheetFor;
+  closeSheet();
+  setReply(id);
+};
+$('#a-copy').onclick = async () => {
+  const m = state.messages.get(state.sheetFor);
+  closeSheet();
+  try { await navigator.clipboard.writeText(m?.body || ''); note('Copiato'); } catch { note('Copia non riuscita'); }
+};
+
+function setReply(id) {
+  const m = id && state.messages.get(id);
+  state.replyTo = m ? id : null;
+  $('#replying').hidden = !m;
+  if (m) {
+    $('#replying-text').textContent = snippet(m) || '';
+    input.focus();
+  }
+}
+$('#b-unreply').onclick = () => setReply(null);
+
+// tieni premuto ~0,45 s su un messaggio
+let pressTimer = null, pressStart = null;
+const list = $('#list');
+list.addEventListener('pointerdown', e => {
+  const el = e.target.closest('.msg');
+  if (!el || e.target.closest('.quote, .reacts')) return;
+  pressStart = { x: e.clientX, y: e.clientY };
+  pressTimer = setTimeout(() => { pressTimer = null; openSheet(el.dataset.id); }, 450);
+});
+list.addEventListener('pointermove', e => {
+  if (pressTimer && pressStart && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 10) {
+    clearTimeout(pressTimer); pressTimer = null;
+  }
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => list.addEventListener(t, () => {
+  clearTimeout(pressTimer); pressTimer = null;
+}));
+list.addEventListener('contextmenu', e => {
+  const el = e.target.closest('.msg');
+  if (el) { e.preventDefault(); openSheet(el.dataset.id); }
+});
+// doppio tocco: ❤️
+let lastTap = { id: null, t: 0 };
+list.addEventListener('click', e => {
+  const el = e.target.closest('.msg');
+  if (!el || e.target.closest('.quote, .reacts, .file')) return;
+  const now = Date.now();
+  if (lastTap.id === el.dataset.id && now - lastTap.t < 320) {
+    lastTap = { id: null, t: 0 };
+    react(el.dataset.id, '❤️');
+  } else lastTap = { id: el.dataset.id, t: now };
+});
+
 /* ---------- pulizia: messaggi scaduti e file orfani ---------- */
 async function cleanup() {
   if (!state.brain) return;
@@ -553,8 +775,8 @@ async function split(silent = false) {
 async function dissolved(message) {
   if (state.channel) await sb.removeChannel(state.channel);
   Object.assign(state, {
-    brain: null, channel: null, messages: new Map(), urls: new Map(),
-    myOn: false, otherOn: false, otherOnline: false, pendingFile: null,
+    brain: null, side: null, channel: null, messages: new Map(), urls: new Map(), reactions: new Map(),
+    myOn: false, otherOn: false, otherOnline: false, pendingFile: null, replyTo: null,
   });
   state.nodes.forEach(el => el.remove());
   state.nodes.clear();
@@ -567,8 +789,8 @@ document.addEventListener('visibilitychange', async () => {
   if (!state.channel) return;
   if (document.visibilityState === 'visible') {
     fitViewport();
-    await state.channel.track({ at: Date.now() });
-    if (state.brain?.half_b) { await loadMessages(); renderMessages(); markRead(); cleanup(); }
+    await trackMe();
+    if (state.brain?.half_b) { await Promise.all([loadMessages(), loadReactions()]); renderMessages(); markRead(); cleanup(); }
     else if (state.brain) {
       const { data } = await sb.from('brains').select('*').eq('id', state.brain.id).maybeSingle();
       if (data?.half_b) { state.brain = data; startChat(); }
