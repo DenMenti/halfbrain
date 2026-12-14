@@ -312,6 +312,7 @@ async function startChat() {
   renderMessages(true);
   markRead();
   cleanup();
+  if (state.myOn) ensurePush(false).catch(console.error);   // rinnova l'iscrizione senza chiedere
 }
 
 async function loadStatus() {
@@ -350,11 +351,62 @@ async function react(messageId, emoji) {
   if (error) { console.error(error); setReaction({ message_id: messageId, side: state.side, emoji: mine || null }); }
 }
 
+/* ---------- notifiche push: arrivano solo quando la tua metà è su ON ---------- */
+const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let swReg = null, pushEndpoint = null;
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(console.error);
+}
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const s = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, c => c.charCodeAt(0));
+}
+
+// ask = true solo dentro un tocco dell'utente: iOS chiede il permesso solo così
+async function ensurePush(ask) {
+  if (!pushSupported || !state.brain) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission === 'default') {
+    if (!ask) return 'default';
+    const p = await Notification.requestPermission();
+    if (p !== 'granted') return p;
+  }
+  const reg = swReg || await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const { data, error } = await sb.functions.invoke('push', { body: { action: 'public_key' } });
+    if (error || !data?.publicKey) throw error || new Error('Chiave delle notifiche non disponibile');
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(data.publicKey) });
+  }
+  const j = sub.toJSON();
+  pushEndpoint = j.endpoint;
+  const { error } = await sb.rpc('save_push_sub', {
+    p_brain: state.brain.id, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth,
+  });
+  if (error) throw error;
+  markVisible(document.visibilityState === 'visible');
+  return 'granted';
+}
+
+// mentre guardi l'app, su questo dispositivo non arrivano notifiche
+function markVisible(v) {
+  if (pushEndpoint) sb.rpc('push_visible', { p_endpoint: pushEndpoint, p_visible: v }).then(() => {});
+}
+setInterval(() => { if (document.visibilityState === 'visible') markVisible(true); }, 30_000);
+
+function pushHint(result) {
+  if (result === 'unsupported') note('Notifiche: su iPhone apri halfbrain dalla schermata Home');
+  else if (result === 'denied') note('Notifiche bloccate: riattivale dalle impostazioni del telefono');
+}
+
 /* ---------- on/off e intestazione ---------- */
 $('#b-toggle').onclick = async () => {
   state.myOn = !state.myOn;
   renderHeader();
   navigator.vibrate?.(10);
+  if (state.myOn) ensurePush(true).then(pushHint).catch(e => { console.error(e); note('Notifiche non attivate'); });
   const { error } = await sb.rpc('set_available', { p_brain: state.brain.id, p_on: state.myOn });
   if (error) { state.myOn = !state.myOn; renderHeader(); console.error(error); }
 };
@@ -787,6 +839,7 @@ async function dissolved(message) {
 /* ---------- presenza, letture e timer ---------- */
 document.addEventListener('visibilitychange', async () => {
   if (!state.channel) return;
+  markVisible(document.visibilityState === 'visible');
   if (document.visibilityState === 'visible') {
     fitViewport();
     await trackMe();
