@@ -51,11 +51,27 @@ document.body.insertAdjacentHTML('afterbegin', `
   <p class="err" id="wait-err"></p>
 </section>
 
+<section class="screen fake" id="s-fake">
+  <div class="fk-head">
+    <div class="fk-title">Sync Agent</div>
+    <div class="fk-ver" id="fk-ver">v2.14.3 · build 8842</div>
+  </div>
+  <div class="fk-status"><i></i><div><b>Servizio non raggiungibile</b><span>Errore 503 · upstream timeout</span></div></div>
+  <button class="fk-btn" id="fk-retry">Riprova</button>
+  <div class="fk-label">Registro</div>
+  <pre class="fk-log" id="fk-log"></pre>
+</section>
+
 <section class="screen" id="s-chat">
   <header>
-    <button class="toggle" id="b-toggle" aria-label="Disponibilità">
-      <span class="knob"></span><span id="toggle-label">OFF</span>
-    </button>
+    <div class="left">
+      <button class="toggle" id="b-toggle" aria-label="Disponibilità">
+        <span class="knob"></span><span id="toggle-label">OFF</span>
+      </button>
+      <button class="panic" id="b-panic" aria-label="Emergenza: svuota la chat">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+      </button>
+    </div>
     <button id="b-menu" aria-label="Menu">
       <svg class="logo" id="logo-chat" width="38" height="38" viewBox="0 0 100 100">${HALVES(false, false)}</svg>
     </button>
@@ -120,6 +136,7 @@ const state = {
   reactions: new Map(),   // id messaggio -> Map(metà 'a'|'b' -> emoji)
   myOn: false, otherOn: false, otherOnline: false,
   pendingFile: null, sending: false, replyTo: null, sheetFor: null,
+  disguised: false, unlocked: false,
 };
 const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
@@ -179,8 +196,12 @@ async function passHash(pw) {
 
 /* ---------- avvio: se sei già collegato, entri direttamente ---------- */
 async function boot() {
-  show('s-intro');
+  // ultima volta su OFF: si parte già travestiti, prima ancora di caricare
+  let wasOff = false;
+  try { wasOff = localStorage.getItem('hb-off') === '1'; } catch { /* niente memoria */ }
+  if (wasOff) showFake(); else show('s-intro');
   if (!configured) {
+    show('s-intro');
     $('#intro-err').textContent = 'Manca la configurazione di Supabase in index.html.';
     $('#pw-form').hidden = true;
     return;
@@ -198,7 +219,8 @@ async function boot() {
       .eq('user_id', state.uid).order('created_at', { ascending: false }).limit(1);
     if (error) throw error;
     if (rows.length && rows[0].brains) return enterBrain(rows[0].brains, rows[0].side);
-  } catch (e) { err('#intro-err', e); }
+    show('s-intro');
+  } catch (e) { show('s-intro'); err('#intro-err', e); }
 }
 
 async function enter(hash, side = null) {
@@ -306,9 +328,9 @@ function onStatus(p) {
 }
 
 async function startChat() {
-  show('s-chat');
   $('#b-gif').hidden = !CFG.giphy;
   await Promise.all([loadStatus(), loadMessages(), loadReactions()]);
+  if (!state.myOn && !state.unlocked) showFake(); else openChat();
   renderHeader();
   renderMessages(true);
   markRead();
@@ -441,14 +463,18 @@ function liveIcon() {
     favLink.type = 'image/svg+xml';
     document.head.append(favLink);
   }
-  favLink.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  favLink.href = state.disguised
+    ? 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#9a9a96"/><path d="M30 50h40M50 30v40" stroke="#f4f4f2" stroke-width="10" stroke-linecap="round"/></svg>')
+    : 'data:image/svg+xml,' + encodeURIComponent(svg);
 }
 
 function updateBadge() {
   const n = state.myOn && state.brain
     ? [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m)).length
     : 0;
-  document.title = n && document.visibilityState !== 'visible' ? '(' + n + ') halfbrain' : 'halfbrain';
+  document.title = state.disguised ? 'Sync Agent'
+    : n && document.visibilityState !== 'visible' ? '(' + n + ') halfbrain' : 'halfbrain';
+  try { if (state.brain) localStorage.setItem('hb-off', state.myOn ? '0' : '1'); } catch { /* niente memoria */ }
   if ('setAppBadge' in navigator) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
 }
 
@@ -860,6 +886,90 @@ list.addEventListener('click', e => {
   } else lastTap = { id: el.dataset.id, t: now };
 });
 
+/* ---------- schermata finta e pulsante di emergenza ---------- */
+function openChat() {
+  state.disguised = false;
+  state.unlocked = true;
+  show('s-chat');
+  renderHeader();
+  renderMessages(true);
+  markRead();
+}
+
+function fakeLog() {
+  const now = Date.now();
+  const t = s => new Date(now - s * 1000).toLocaleTimeString('it-IT');
+  return [
+    [41, 'avvio sync-agent 2.14.3 (pid 3817)'],
+    [41, 'configurazione caricata da /etc/sync/agent.conf'],
+    [40, 'risoluzione eu-west-3.sync.internal'],
+    [39, 'handshake TLS 1.3 completato'],
+    [34, 'timeout upstream dopo 5000 ms'],
+    [34, 'nuovo tentativo 1/3'],
+    [29, 'timeout upstream dopo 5000 ms'],
+    [29, 'nuovo tentativo 2/3'],
+    [24, 'timeout upstream dopo 5000 ms'],
+    [24, 'servizio non raggiungibile (503), sync sospeso'],
+  ].map(([s, l]) => t(s) + '  ' + l).join('\n');
+}
+
+function showFake() {
+  state.disguised = true;
+  state.unlocked = false;
+  closeSheet();
+  closeGifs();
+  input.blur();
+  $('#fk-log').textContent = fakeLog();
+  show('s-fake');
+  liveIcon();
+  updateBadge();
+}
+
+$('#fk-retry').onclick = () => {
+  const b = $('#fk-retry');
+  b.disabled = true;
+  b.textContent = 'Connessione…';
+  setTimeout(() => {
+    const t = new Date().toLocaleTimeString('it-IT');
+    $('#fk-log').textContent += '\n' + t + '  nuovo tentativo manuale\n' + t + '  timeout upstream dopo 5000 ms\n' + t + '  servizio non raggiungibile (503)';
+    b.disabled = false;
+    b.textContent = 'Riprova';
+  }, 2400);
+};
+
+// per entrare: tieni premuto circa un secondo sul numero di versione
+let unlockTimer = null;
+$('#fk-ver').addEventListener('pointerdown', () => {
+  clearTimeout(unlockTimer);
+  unlockTimer = setTimeout(() => {
+    navigator.vibrate?.(15);
+    if (state.brain?.half_b) openChat();
+    else if (state.brain) { state.disguised = false; show('s-wait'); }
+    else { state.disguised = false; show('s-intro'); }
+  }, 1000);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t =>
+  $('#fk-ver').addEventListener(t, () => clearTimeout(unlockTimer)));
+
+// emergenza: un tocco, nessuna domanda. Svuota la chat per tutti e due, OFF, schermata finta.
+$('#b-panic').onclick = async () => {
+  navigator.vibrate?.([30, 40, 30]);
+  const id = state.brain?.id;
+  if (!id) return;
+  state.messages.clear();
+  state.reactions.clear();
+  setReply(null);
+  renderMessages();
+  state.myOn = false;
+  showFake();
+  renderHeader();
+  await Promise.all([
+    sb.rpc('wipe_chat', { p_brain: id }),
+    sb.rpc('set_available', { p_brain: id, p_on: false }),
+  ]).catch(console.error);
+  cleanup();
+};
+
 /* ---------- pulizia: messaggi scaduti e file orfani ---------- */
 async function cleanup() {
   if (!state.brain) return;
@@ -893,7 +1003,9 @@ async function dissolved(message) {
   Object.assign(state, {
     brain: null, side: null, channel: null, messages: new Map(), urls: new Map(), reactions: new Map(),
     myOn: false, otherOn: false, otherOnline: false, pendingFile: null, replyTo: null,
+    disguised: false, unlocked: false,
   });
+  try { localStorage.removeItem('hb-off'); } catch { /* niente memoria */ }
   state.nodes.forEach(el => el.remove());
   state.nodes.clear();
   $('#intro-err').textContent = message;
@@ -904,6 +1016,8 @@ async function dissolved(message) {
 document.addEventListener('visibilitychange', async () => {
   if (!state.channel) return;
   markVisible(document.visibilityState === 'visible');
+  if (document.visibilityState !== 'visible') state.unlocked = false;
+  else if (state.brain?.half_b && !state.myOn) showFake();
   updateBadge();
   if (document.visibilityState === 'visible') {
     fitViewport();
