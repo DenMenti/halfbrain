@@ -322,6 +322,24 @@ function onMsg(p) {
 }
 const trackMe = () => state.channel?.track({ side: state.side, at: Date.now() });
 
+// Su iPhone la connessione in tempo reale si addormenta quando l'app va in secondo piano:
+// al rientro la si rifà da zero, invece di fidarsi di quella vecchia.
+async function resubscribe() {
+  if (!state.brain) return;
+  if (state.channel) await sb.removeChannel(state.channel).catch(() => {});
+  state.channel = null;
+  subscribe();
+}
+
+// Rete di sicurezza: con la chat aperta, ogni 8 secondi si controlla il server.
+setInterval(async () => {
+  if (document.visibilityState !== 'visible' || !state.brain?.half_b) return;
+  if (!$('#s-chat').classList.contains('active')) return;
+  await Promise.all([loadMessages(), loadReactions()]);
+  renderMessages();
+  markRead();
+}, 8000);
+
 function onStatus(p) {
   if (p.new.side === state.side) state.myOn = p.new.available;
   else state.otherOn = p.new.available;
@@ -1028,7 +1046,7 @@ document.addEventListener('visibilitychange', async () => {
   updateBadge();
   if (document.visibilityState === 'visible') {
     fitViewport();
-    await trackMe();
+    await resubscribe();
     if (state.brain?.half_b) { await Promise.all([loadMessages(), loadReactions()]); renderMessages(); markRead(); cleanup(); }
     else if (state.brain) {
       const { data } = await sb.from('brains').select('*').eq('id', state.brain.id).maybeSingle();
