@@ -66,10 +66,13 @@ header{flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:cen
 
 main{flex:1;position:relative;min-height:0}
 #list{position:absolute;inset:0;overflow-y:auto;padding:16px 14px 8px;display:flex;flex-direction:column;gap:8px;
-  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;-webkit-user-select:text;user-select:text}
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--dim);padding:40px;font-size:14px;pointer-events:none}
 
-.msg{max-width:78%;display:flex;flex-direction:column;gap:4px;transition:opacity 1s}
+.msg{max-width:78%;display:flex;flex-direction:column;gap:4px;transition:opacity 1s;-webkit-touch-callout:none}
+.msg img{-webkit-user-drag:none;pointer-events:auto}
+.msg.flash .bubble,.msg.flash .shot{animation:flash 1.2s ease}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--on)}100%{box-shadow:0 0 0 0 transparent}}
 .msg.mine{align-self:flex-end;align-items:flex-end}
 .msg.theirs{align-self:flex-start;align-items:flex-start}
 .bubble{padding:10px 14px;border-radius:20px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -103,3 +106,41 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .gifs .grid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:0 10px 6px;-webkit-overflow-scrolling:touch}
 .gifs .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px;background:var(--panel)}
 .gifs .credit{font-size:10px;color:var(--dim);text-align:center;padding:2px 0 6px;letter-spacing:.08em}
+
+/* ---------- citazioni ---------- */
+.quote{display:flex;flex-direction:column;gap:1px;max-width:100%;padding:6px 10px;border-left:3px solid var(--on);
+  border-radius:10px;background:var(--panel);text-align:left;font-size:13px;color:var(--dim)}
+.quote b{color:var(--ink);font-size:12px;font-weight:600}
+.quote span{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.quote.gone{border-left-color:var(--off);font-style:italic}
+.replying{display:flex;align-items:center;gap:10px;margin:2px 4px 8px;padding:8px 12px;border-left:3px solid var(--on);
+  border-radius:10px;background:var(--panel);font-size:13px}
+.replying div{flex:1;min-width:0;display:flex;flex-direction:column}
+.replying b{font-size:12px;font-weight:600}
+.replying span{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- reazioni ---------- */
+.reacts{display:flex;gap:2px;margin-top:-10px;padding:2px 6px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);font-size:14px;position:relative;z-index:1}
+.mine .reacts{margin-right:8px}
+.theirs .reacts{margin-left:8px}
+.reacts span.me{filter:drop-shadow(0 0 3px rgba(255,106,61,.6))}
+
+.sheet{position:absolute;inset:0;z-index:10;background:rgba(10,9,12,.55);display:flex;align-items:flex-end;justify-content:center;
+  padding:0 12px calc(env(safe-area-inset-bottom) + 12px);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.sheet-card{width:100%;max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:12px;
+  animation:rise .18s ease-out}
+@keyframes rise{from{transform:translateY(16px);opacity:0}}
+.emojis{display:flex;justify-content:space-between;padding:4px 4px 10px}
+.emojis button{font-size:28px;width:48px;height:48px;border-radius:50%;transition:transform .12s}
+.emojis button:active{transform:scale(1.25)}
+.emojis button.on{background:var(--line)}
+.actions{display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.actions button{padding:13px 8px;text-align:left;font-size:16px}
+.actions button+button{border-top:1px solid var(--line)}
+
+/* ---------- scelta della metà ---------- */
+.sides{display:flex;gap:12px;width:100%;max-width:340px}
+.side{flex:1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:20px 10px;border-radius:20px;
+  border:1px solid var(--line);background:var(--panel);font-size:14px;line-height:1.3}
+.side:active{border-color:var(--on)}
