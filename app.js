@@ -68,8 +68,8 @@ document.body.insertAdjacentHTML('afterbegin', `
       <button class="toggle" id="b-toggle" aria-label="Disponibilità">
         <span class="knob"></span><span id="toggle-label">OFF</span>
       </button>
-      <button class="panic" id="b-panic" aria-label="Emergenza: svuota la chat">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+      <button class="panic" id="b-panic" aria-label="Cancella la chat da questo dispositivo">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>
       </button>
     </div>
     <button id="b-menu" aria-label="Menu">
@@ -315,6 +315,7 @@ function subscribe() {
 }
 
 function onMsg(p) {
+  if (isCleared(p.new)) return;
   state.messages.set(p.new.id, p.new);
   renderMessages();
   markRead();
@@ -348,7 +349,7 @@ async function loadMessages() {
   const { data, error } = await sb.from('messages').select('*')
     .eq('brain_id', state.brain.id).order('created_at');
   if (error) return console.error(error);
-  state.messages = new Map(data.map(m => [m.id, m]));
+  state.messages = new Map(data.filter(m => !isCleared(m)).map(m => [m.id, m]));
 }
 
 async function loadReactions() {
@@ -951,23 +952,29 @@ $('#fk-ver').addEventListener('pointerdown', () => {
 ['pointerup', 'pointercancel', 'pointerleave'].forEach(t =>
   $('#fk-ver').addEventListener(t, () => clearTimeout(unlockTimer)));
 
-// emergenza: un tocco, nessuna domanda. Svuota la chat per tutti e due, OFF, schermata finta.
-$('#b-panic').onclick = async () => {
-  navigator.vibrate?.([30, 40, 30]);
-  const id = state.brain?.id;
-  if (!id) return;
+// cancella: solo su questo dispositivo e con conferma. L'altra metà continua a vedere tutto.
+// Si ricorda il momento del messaggio più recente: quelli fino a lì qui non si mostrano più.
+const clearedKey = () => 'hb-cleared-' + state.brain.id;
+function clearedAt() {
+  try { return state.brain ? localStorage.getItem(clearedKey()) || '' : ''; } catch { return ''; }
+}
+const isCleared = m => { const c = clearedAt(); return !!c && m.created_at <= c; };
+
+$('#b-panic').onclick = () => {
+  if (!state.brain) return;
+  const all = [...state.messages.values()];
+  if (!all.length) return note('Niente da cancellare');
+  if (!confirm("Cancellare la chat da questo dispositivo?\nL'altra metà continuerà a vederla.")) return;
+  const last = all.map(m => m.created_at).sort().pop();
+  try { localStorage.setItem(clearedKey(), last); } catch { return note('Cancellazione non riuscita'); }
+  // i non letti tra quelli cancellati contano come letti: tra 3 ore spariscono anche dal server
+  const unread = all.filter(m => !isMine(m) && !m.read_at).map(m => m.id);
+  if (unread.length) sb.rpc('mark_read', { ids: unread }).then(() => {});
   state.messages.clear();
   state.reactions.clear();
   setReply(null);
   renderMessages();
-  state.myOn = false;
-  showFake();
-  renderHeader();
-  await Promise.all([
-    sb.rpc('wipe_chat', { p_brain: id }),
-    sb.rpc('set_available', { p_brain: id, p_on: false }),
-  ]).catch(console.error);
-  cleanup();
+  navigator.vibrate?.(15);
 };
 
 /* ---------- pulizia: messaggi scaduti e file orfani ---------- */
