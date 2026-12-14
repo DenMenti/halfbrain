@@ -83,6 +83,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="sheet" id="sheet" hidden>
     <div class="sheet-card">
       <div class="emojis" id="emojis"></div>
+      <div class="picker" id="picker" hidden></div>
       <div class="actions">
         <button id="a-reply">Rispondi</button>
         <button id="a-copy">Copia</button>
@@ -725,7 +726,33 @@ $('#emojis').replaceChildren(...EMOJIS.map(e => {
   b.textContent = e;
   b.onclick = () => { const id = state.sheetFor; closeSheet(); react(id, e); };
   return b;
+}), Object.assign(document.createElement('button'), {
+  className: 'more', textContent: '＋', title: 'Tutte le emoji', onclick: () => openPicker(),
 }));
+
+// tutte le emoji, con ricerca in italiano: il selettore si carica solo la prima volta che serve
+let pickerReady = null;
+async function openPicker() {
+  $('#emojis').hidden = true;
+  $('#picker').hidden = false;
+  if (!pickerReady) pickerReady = (async () => {
+    await import('https://cdn.jsdelivr.net/npm/emoji-picker-element@1/index.js');
+    const it = (await import('https://cdn.jsdelivr.net/npm/emoji-picker-element@1/i18n/it.js')).default;
+    const p = document.createElement('emoji-picker');
+    p.className = 'dark';
+    p.locale = 'it';
+    p.i18n = it;
+    p.dataSource = 'https://cdn.jsdelivr.net/npm/emoji-picker-element-data@1/it/cldr/data.json';
+    p.addEventListener('emoji-click', ev => {
+      const id = state.sheetFor;
+      const u = ev.detail?.unicode;
+      closeSheet();
+      if (id && u) react(id, u);
+    });
+    $('#picker').append(p);
+  })().catch(e => { pickerReady = null; console.error(e); closeSheet(); note('Emoji non disponibili, riprova'); });
+  await pickerReady;
+}
 
 function openSheet(id) {
   const m = state.messages.get(id);
@@ -738,7 +765,12 @@ function openSheet(id) {
   $('#sheet').hidden = false;
   navigator.vibrate?.(12);
 }
-function closeSheet() { $('#sheet').hidden = true; state.sheetFor = null; }
+function closeSheet() {
+  $('#sheet').hidden = true;
+  $('#picker').hidden = true;
+  $('#emojis').hidden = false;
+  state.sheetFor = null;
+}
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 
 $('#a-reply').onclick = () => {
