@@ -56,10 +56,35 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="fk-title">Sync Agent</div>
     <div class="fk-ver" id="fk-ver">v2.14.3 · build 8842</div>
   </div>
-  <div class="fk-status"><i></i><div><b>Servizio non raggiungibile</b><span>Errore 503 · upstream timeout</span></div></div>
-  <button class="fk-btn" id="fk-retry">Riprova</button>
+  <div class="fk-status"><i id="fk-dot"></i><div><b id="fk-state">Connessione al coordinatore…</b><span id="fk-sub">agent-01</span></div></div>
+  <div class="fk-prog" id="fk-prog" hidden><div class="fk-bar"><i id="fk-bar"></i></div><span id="fk-pct"></span></div>
+  <div class="fk-last" id="fk-last"></div>
+  <div class="fk-metrics">
+    <div class="fk-m"><span>CPU</span><b id="fk-v0">–</b><canvas id="fk-c0"></canvas></div>
+    <div class="fk-m"><span>Rete</span><b id="fk-v1">–</b><canvas id="fk-c1"></canvas></div>
+    <div class="fk-m"><span>I/O</span><b id="fk-v2">–</b><canvas id="fk-c2"></canvas></div>
+  </div>
+  <div class="fk-label">Nodi</div>
+  <div class="fk-nodes">
+    <div><i class="ok"></i><b>agent-01</b><span>questo nodo</span><em>attivo</em></div>
+    <div><i id="fk-peer-dot"></i><b>sync-02</b><span id="fk-peer-seen">peer</span><em id="fk-peer">inattivo</em></div>
+    <div><i class="ok"></i><b>coordinator</b><span id="fk-rtt">rtt – ms</span><em>raggiungibile</em></div>
+  </div>
   <div class="fk-label">Registro</div>
   <pre class="fk-log" id="fk-log"></pre>
+</section>
+
+<section class="screen" id="s-archive">
+  <header class="arc-head">
+    <button class="arc-back" id="b-arc-back">‹ Chat</button>
+    <b>Archivio</b>
+    <div class="seg"><button id="arc-all" class="on">Tutti</button><button id="arc-saved">Salvati</button></div>
+  </header>
+  <main>
+    <div id="arc-list"></div>
+    <div class="arc-empty" id="arc-empty" hidden>Archivio vuoto.</div>
+  </main>
+  <footer class="arc-foot"><span id="arc-count"></span><button id="b-arc-clear">Svuota archivio</button></footer>
 </section>
 
 <section class="screen" id="s-chat">
@@ -86,7 +111,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
 
   <main>
-    <div id="empty">Niente da leggere.<br>Ogni messaggio sparisce tre ore dopo essere stato letto.</div>
+    <div id="empty"></div>
     <div id="list"></div>
   </main>
 
@@ -102,6 +127,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <div class="picker" id="picker" hidden></div>
       <div class="actions">
         <button id="a-reply">Rispondi</button>
+        <button id="a-save">Archivia</button>
         <button id="a-copy">Copia</button>
       </div>
     </div>
@@ -134,7 +160,7 @@ const state = {
   uid: null, side: null, brain: null, channel: null, pendingHash: null,
   messages: new Map(), nodes: new Map(), urls: new Map(),
   reactions: new Map(),   // id messaggio -> Map(metà 'a'|'b' -> emoji)
-  myOn: false, otherOn: false, otherOnline: false,
+  myOn: false, otherOn: false, otherOnline: false, otherSeen: null,
   pendingFile: null, sending: false, replyTo: null, sheetFor: null,
   disguised: false, unlocked: false,
 };
@@ -286,6 +312,7 @@ function subscribe() {
       state.otherOnline = Object.values(ch.presenceState()).flat()
         .some(p => p.side && p.side !== state.side);
       renderHeader();
+      fkPeerLater();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'brains', filter: `id=eq.${id}` }, p => {
       const waiting = !state.brain.half_b;
@@ -317,6 +344,7 @@ function subscribe() {
 function onMsg(p) {
   if (isCleared(p.new)) return;
   state.messages.set(p.new.id, p.new);
+  archive(p.new);
   renderMessages();
   markRead();
 }
@@ -342,9 +370,17 @@ setInterval(async () => {
 
 function onStatus(p) {
   if (p.new.side === state.side) state.myOn = p.new.available;
-  else state.otherOn = p.new.available;
+  else { state.otherOn = p.new.available; state.otherSeen = p.new.seen_at || state.otherSeen; }
   renderHeader();
 }
+
+// "visto X min fa": ogni metà segna la propria presenza mentre l'app è aperta
+function touchSeen() {
+  if (state.brain?.half_b && document.visibilityState === 'visible') {
+    sb.rpc('touch_seen', { p_brain: state.brain.id }).then(({ error }) => { if (error) console.error(error); });
+  }
+}
+setInterval(touchSeen, 30_000);
 
 async function startChat() {
   $('#b-gif').hidden = !CFG.giphy;
@@ -355,12 +391,15 @@ async function startChat() {
   markRead();
   cleanup();
   if (state.myOn) ensurePush(false).catch(console.error);   // rinnova l'iscrizione senza chiedere
+  touchSeen();
+  arcInit().catch(console.error);
 }
 
 async function loadStatus() {
   const { data } = await sb.from('half_status').select('*').eq('brain_id', state.brain.id);
   state.myOn = !!data?.find(s => s.side === state.side)?.available;
   state.otherOn = !!data?.find(s => s.side !== state.side)?.available;
+  state.otherSeen = data?.find(s => s.side !== state.side)?.seen_at || null;
 }
 
 async function loadMessages() {
@@ -368,6 +407,7 @@ async function loadMessages() {
     .eq('brain_id', state.brain.id).order('created_at');
   if (error) return console.error(error);
   state.messages = new Map(data.filter(m => !isCleared(m)).map(m => [m.id, m]));
+  for (const m of state.messages.values()) archive(m);
 }
 
 async function loadReactions() {
@@ -458,7 +498,8 @@ function renderHeader() {
   $('#toggle-label').textContent = state.myOn ? 'ON' : 'OFF';
   setLogo($('#logo-chat'), state.myOn, state.otherOn);
   $('#other-avail').textContent = state.otherOn ? 'disponibile' : 'non disponibile';
-  $('#other-online').textContent = state.otherOnline ? 'online' : 'offline';
+  $('#other-online').textContent = state.otherOnline ? 'online'
+    : state.otherSeen ? 'visto ' + fmtAgo(state.otherSeen) : 'offline';
   $('#other-dot').classList.toggle('online', state.otherOnline);
   liveIcon();
   updateBadge();
@@ -719,6 +760,7 @@ async function send(extra = {}) {
     if (error) throw error;
 
     state.messages.set(data.id, data);
+    archive(data);
     setReply(null);
     if (!extra.gif_url) {
       input.value = '';
@@ -838,6 +880,7 @@ function openSheet(id) {
   const mine = state.reactions.get(id)?.get(state.side);
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
+  $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Archivia';
   input.blur();
   $('#sheet').hidden = false;
   navigator.vibrate?.(12);
@@ -907,6 +950,7 @@ list.addEventListener('click', e => {
 
 /* ---------- schermata finta e pulsante di emergenza ---------- */
 function openChat() {
+  stopFake();
   state.disguised = false;
   state.unlocked = true;
   show('s-chat');
@@ -915,21 +959,323 @@ function openChat() {
   markRead();
 }
 
-function fakeLog() {
+/* ---------- schermata finta: Sync Agent ----------
+   Racconta lo stesso "lavoro" delle notifiche (tabella push_story) e si muove piano:
+   una riga di registro ogni tanto, la barra che avanza poco, pause vere. */
+function storyRng(seed) {
+  return k => {
+    let t = (seed + k * 0x6D2B79F5) >>> 0;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const part = (c, tot) => Math.max(1, Math.min(tot, Math.round((c.i / (c.n - 1)) * tot)));
+// Stessi lavori, stesso ordine e stessi numeri della funzione "push" (story.ts)
+const JOBS = [
+  {
+    title: 'Kubernetes · prod-eu',
+    start: c => `Rolling upgrade avviato: ${c.r(1, 6, 12)} nodi worker verso v1.${c.r(2, 29, 31)}.${c.r(3, 1, 9)}.`,
+    mid: [
+      c => `Drain di node-${part(c, c.r(1, 6, 12))} in corso: ${c.r(10 + c.i, 14, 48)} pod rischedulati.`,
+      c => `node-${part(c, c.r(1, 6, 12))} aggiornato, kubelet Ready. PodDisruptionBudget rispettato.`,
+      c => `${part(c, c.r(1, 6, 12))}/${c.r(1, 6, 12)} nodi alla nuova versione, nessun evento di eviction fallito.`,
+    ],
+    end: c => `Rolling upgrade completato: ${c.r(1, 6, 12)}/${c.r(1, 6, 12)} nodi Ready, control plane stabile.`,
+  },
+  {
+    title: 'PostgreSQL · replica', phased: true,
+    start: c => `Ricostruzione di pg-replica-${c.r(1, 2, 4)} da base backup (${c.r(2, 180, 640)} GB).`,
+    mid: [
+      c => `Base backup trasferito al ${c.pct}%, throughput ${c.r(10 + c.i, 210, 480)} MB/s.`,
+      c => `WAL replay in corso: lag ${Math.max(1, Math.round(c.r(3, 900, 2400) * (1 - c.pct / 100)))} MB, LSN ${(c.r(5, 0x2000, 0x8000) + c.i).toString(16).toUpperCase()}/${(c.r(6, 0x10000000, 0x80000000) + c.i * 0x2a8f30).toString(16).toUpperCase()}.`,
+      c => `Checkpoint completato, ${c.pct}% dei blocchi verificati con checksum.`,
+    ],
+    end: c => `pg-replica-${c.r(1, 2, 4)} in streaming sincrono, lag 0 ms. Failover automatico riattivato.`,
+  },
+  {
+    title: 'Kafka · cluster eventi',
+    start: c => `Ribilanciamento avviato: ${c.r(1, 48, 96)} partizioni su ${c.r(2, 3, 6)} broker.`,
+    mid: [
+      c => `Riassegnate ${part(c, c.r(1, 48, 96))}/${c.r(1, 48, 96)} partizioni, ISR completo.`,
+      c => `Leader election su broker-${c.r(20 + c.i, 1, c.r(2, 3, 6))} completata in ${c.r(30 + c.i, 40, 220)} ms.`,
+      c => `Throttle di replica a ${c.r(4, 50, 120)} MB/s, consumer lag ${c.r(40 + c.i, 0, 900)} messaggi.`,
+    ],
+    end: c => `Ribilanciamento completato: ${c.r(1, 48, 96)} partizioni distribuite, nessuna under-replicated.`,
+  },
+  {
+    title: 'CI/CD · rilascio', phased: true,
+    start: c => `Pipeline #${c.r(1, 4100, 9800)} avviata su runner-${c.r(2, 2, 9)}, commit ${c.hex(1).toLowerCase()}.`,
+    mid: [
+      c => `Test di integrazione: ${part(c, c.r(3, 380, 1200))}/${c.r(3, 380, 1200)} superati.`,
+      c => c.pct < 100
+        ? `Build dell'immagine: layer ${part(c, c.r(7, 9, 16))}/${c.r(7, 9, 16)}, ${c.r(8, 40, 85)}% da cache.`
+        : `Immagine firmata e pubblicata sul registry (sha256:${c.hex(70).toLowerCase()}${c.hex(71).toLowerCase()}${c.hex(72).toLowerCase()}).`,
+      c => `Canary al ${Math.max(5, Math.round(c.pct / 2))}% del traffico, error rate ${(c.r(50 + c.i, 1, 9) / 100).toFixed(2)}%, p99 ${c.r(60 + c.i, 120, 260)} ms.`,
+    ],
+    end: c => `Pipeline #${c.r(1, 4100, 9800)} promossa in produzione. Rollback non necessario.`,
+  },
+  {
+    title: 'Service mesh · mTLS', phased: true,
+    start: c => `Rotazione certificati mTLS avviata su ${c.r(1, 40, 140)} servizi del mesh.`,
+    mid: [
+      c => `Nuova CA intermedia distribuita su ${part(c, c.r(1, 40, 140))}/${c.r(1, 40, 140)} sidecar.`,
+      c => `Handshake mTLS verificati: ${c.r(70, 900, 1400) * c.i}, ritentativi riusciti: ${c.r(80 + c.i, 0, 3)}.`,
+      c => `Trust bundle propagato al ${c.pct}% del control plane.`,
+    ],
+    end: c => `Rotazione completata su ${c.r(1, 40, 140)} servizi, certificati precedenti revocati. Zero downtime.`,
+  },
+  {
+    title: 'Elasticsearch · reindex',
+    start: c => `Reindex di logs-${c.r(1, 2024, 2026)}.${String(c.r(2, 1, 12)).padStart(2, '0')} avviato: ${c.r(3, 40, 220)} milioni di documenti.`,
+    mid: [
+      c => `Batch ${part(c, c.r(4, 30, 90))}/${c.r(4, 30, 90)} indicizzato a ${c.r(90 + c.i, 18, 46)}k doc/s.`,
+      c => `Merge dei segmenti in corso, shard ${c.i % 12} rilocato su data-node-${c.r(110 + c.i, 1, 6)}.`,
+      c => `Reindex al ${c.pct}%, heap dei nodi dati al ${c.r(120 + c.i, 58, 74)}%.`,
+    ],
+    end: () => 'Alias spostato sul nuovo indice, quello vecchio pianificato per la rimozione.',
+  },
+];
+
+function storyNotice(job, seed, step, total) {
+  const j = JOBS[job % JOBS.length];
+  const r1 = storyRng(Number(seed));
+  const r = (k, min, max) => min + Math.floor(r1(k) * (max - min + 1));
+  const hex = k => r(500 + k, 0x1000, 0xffff).toString(16).toUpperCase();
+  const c = { i: step, n: total, pct: Math.round((step / (total - 1)) * 100), r, hex };
+  let k = (step - 1) % j.mid.length;
+  if (j.phased && step > 0 && step < total - 1) {
+    const steps = total - 2, at = step - 1;
+    k = Math.min(j.mid.length - 1, Math.floor((at * j.mid.length) / steps));
+    const from = Math.ceil((k * steps) / j.mid.length);
+    const to = Math.ceil(((k + 1) * steps) / j.mid.length);
+    const count = Math.max(1, to - from);
+    c.i = at - from + 1; c.n = count + 1; c.pct = Math.round((c.i / count) * 100);
+  }
+  return step <= 0 ? j.start(c) : step >= total - 1 ? j.end(c) : j.mid[k](c);
+}
+
+// righe "di sottofondo" mentre il lavoro va avanti: tranquille e plausibili
+const ri = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const FILLERS = [
+  [() => `readiness probe ok su ${pick(['ingress', 'api', 'worker'])}-${ri(1, 9)}`,
+   () => `kube-proxy: regole sincronizzate in ${ri(18, 90)} ms`,
+   () => `scheduler: ${ri(2, 14)} pod in attesa di binding`,
+   () => `etcd: compattazione revisione ${ri(4100000, 4900000)}`],
+  [() => `wal sender: ${ri(40, 400)} MB inviati, ack ricevuto`,
+   () => `autovacuum su tabella ${pick(['events', 'sessions', 'audit_log', 'orders'])}`,
+   () => `pg_stat_replication: write_lag ${ri(2, 40)} ms`,
+   () => `checkpoint richiesto, ${ri(300, 2400)} buffer scritti`],
+  [() => `fetch session ${ri(100, 999)}: ${ri(12, 90)} partizioni aggiornate`,
+   () => `controller: metadati propagati a ${ri(3, 6)} broker`,
+   () => `log cleaner: ${ri(2, 30)} segmenti compattati`,
+   () => `consumer group ${pick(['billing', 'notifier', 'ingest'])}: offset commit ok`],
+  [() => `runner-${ri(2, 9)}: cache layer ${ri(1, 16)} riutilizzata`,
+   () => `artefatto caricato (${ri(4, 180)} MB)`,
+   () => `job ${pick(['lint', 'unit', 'e2e', 'scan'])} in coda su runner-${ri(2, 9)}`,
+   () => `controllo vulnerabilità: 0 critiche, ${ri(0, 4)} basse`],
+  [() => `sidecar ${pick(['auth', 'catalog', 'payments', 'search'])}-${ri(1, 6)}: SDS aggiornato`,
+   () => `istiod: push xDS a ${ri(20, 140)} proxy in ${ri(80, 900)} ms`,
+   () => `OCSP stapling rinnovato per ${ri(2, 12)} certificati`,
+   () => `connessioni mTLS attive: ${ri(1200, 9800)}`],
+  [() => `bulk ${ri(1000, 9999)}: ${ri(2, 9)}k documenti in ${ri(80, 600)} ms`,
+   () => `refresh dell'indice completato in ${ri(120, 900)} ms`,
+   () => `GC young sui nodi dati: ${ri(8, 60)} ms`,
+   () => `shard ${ri(0, 11)}: translog sincronizzato`],
+];
+const IDLE_FILLERS = [
+  () => `heartbeat ok, rtt ${ri(14, 48)} ms`,
+  () => `metriche inviate al collector (${ri(300, 900)} serie)`,
+  () => `lease del nodo rinnovato`,
+  () => `controllo integrità snapshot: ok`,
+  () => `rotazione log completata`,
+  () => `coda job: 0 in attesa`,
+];
+
+const fake = { running: false, key: '', story: null, mode: 'idle', timers: [], series: [[], [], []],
+  partial: 0, partialT: 15, peer: null, lastRtt: 24 };
+const fkClock = d => new Date(d).toLocaleTimeString('it-IT');
+function fkLine(at, text) {
+  const log = $('#fk-log');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.textContent += (log.textContent ? '\n' : '') + fkClock(at) + '  ' + text;
+  const lines = log.textContent.split('\n');
+  if (lines.length > 160) log.textContent = lines.slice(-120).join('\n');
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+function fkMode(s) {
+  if (!s) return 'idle';
+  if (s.step >= s.total) return 'done';
+  if (Date.now() - Date.parse(s.updated_at) > 30 * 60 * 1000) return 'paused';
+  return 'run';
+}
+
+async function loadStory() {
+  if (!state.brain?.id || !sb) return null;
+  const { data, error } = await sb.rpc('my_story', { p_brain: state.brain.id });
+  if (error) { console.error(error); return null; }
+  return data?.[0] || null;
+}
+
+function buildFake() {
+  const s = fake.story, mode = fake.mode = fkMode(s);
   const now = Date.now();
-  const t = s => new Date(now - s * 1000).toLocaleTimeString('it-IT');
-  return [
-    [41, 'avvio sync-agent 2.14.3 (pid 3817)'],
-    [41, 'configurazione caricata da /etc/sync/agent.conf'],
-    [40, 'risoluzione eu-west-3.sync.internal'],
-    [39, 'handshake TLS 1.3 completato'],
-    [34, 'timeout upstream dopo 5000 ms'],
-    [34, 'nuovo tentativo 1/3'],
-    [29, 'timeout upstream dopo 5000 ms'],
-    [29, 'nuovo tentativo 2/3'],
-    [24, 'timeout upstream dopo 5000 ms'],
-    [24, 'servizio non raggiungibile (503), sync sospeso'],
-  ].map(([s, l]) => t(s) + '  ' + l).join('\n');
+  $('#fk-log').textContent = '';
+  const status = {
+    run: ['Job in esecuzione', '#4f7bb0'],
+    done: ['Job completato', '#5b9467'],
+    paused: ['Job sospeso dallo scheduler', '#a3a39d'],
+    idle: ['In attesa di job', '#5b9467'],
+  }[mode];
+  $('#fk-state').textContent = status[0];
+  $('#fk-dot').style.background = status[1];
+
+  if (s) {
+    const r1 = storyRng(Number(s.seed) ^ 0x5bd1e995);
+    const done = Math.min(s.step, s.total);
+    // istanti dei passaggi già notificati: l'ultimo è updated_at, prima a distanze irregolari
+    let t = Date.parse(s.updated_at);
+    const times = [];
+    for (let i = done - 1; i >= 0; i--) { times[i] = t; t -= (40 + r1(i) * 380) * 1000; }
+    fkLine(t - 20000, `scheduler: job ${(Number(s.seed) % 0xffff).toString(16)} assegnato a agent-01`);
+    for (let i = 0; i < done; i++) fkLine(times[i], storyNotice(s.job, s.seed, i, s.total));
+    const last = Date.parse(s.updated_at);
+    if (mode === 'paused') fkLine(last + 30 * 60 * 1000, 'scheduler: job sospeso, risorse riassegnate');
+    if (mode === 'done') fkLine(last + 4000, 'job chiuso, artefatti archiviati');
+    fake.partialT = 10 + r1(99) * 15;   // minuti per completare il passo in corso
+    $('#fk-sub').textContent = JOBS[s.job % JOBS.length].title + (mode === 'run' ? ` · passo ${s.step + 1}/${s.total}` : '');
+    $('#fk-last').textContent = done ? 'Ultimo evento: ' + storyNotice(s.job, s.seed, done - 1, s.total) : '';
+    $('#fk-prog').hidden = false;
+    // qualche riga di sottofondo tra l'ultimo evento e adesso
+    let b = Math.max(mode === 'paused' ? last + 30 * 60 * 1000 : last, now - 15 * 60 * 1000);
+    for (let n = 0; n < 7; n++) {
+      b += ri(40, 150) * 1000;
+      if (b >= now) break;
+      fkLine(b, (mode === 'run' ? pick(FILLERS[s.job % FILLERS.length]) : pick(IDLE_FILLERS))());
+    }
+  } else {
+    $('#fk-sub').textContent = 'agent-01 · coda vuota';
+    $('#fk-last').textContent = '';
+    $('#fk-prog').hidden = true;
+    let b = now - 9 * 60 * 1000;
+    fkLine(b, 'sync-agent 2.14.3 avviato, registrato sul coordinator');
+    for (let n = 0; n < 6; n++) { b += ri(50, 110) * 1000; if (b < now) fkLine(b, pick(IDLE_FILLERS)()); }
+  }
+  fkProgress();
+  const log = $('#fk-log');
+  log.scrollTop = log.scrollHeight;
+}
+
+function fkProgress() {
+  const s = fake.story;
+  if (!s) return;
+  let pct;
+  if (fake.mode === 'done') pct = 100;
+  else {
+    let p = 0;
+    if (fake.mode === 'run') {
+      const x = (Date.now() - Date.parse(s.updated_at)) / (fake.partialT * 60000);
+      p = Math.min(0.85, 1 - Math.pow(1 - Math.min(1, x), 2));   // rallenta verso la fine, non si completa da sola
+    }
+    pct = Math.floor(((Math.min(s.step, s.total) + p) / s.total) * 100);
+  }
+  $('#fk-bar').style.width = pct + '%';
+  $('#fk-pct').textContent = pct + '%';
+}
+
+// grafici: un punto ogni 3 secondi, valori che oscillano piano
+function fkMetrics() {
+  const run = fake.mode === 'run';
+  const ranges = run ? [[22, 68], [80, 420], [0.6, 3.8]] : [[4, 16], [2, 30], [0.05, 0.6]];
+  fake.series.forEach((ser, i) => {
+    const [lo, hi] = ranges[i];
+    const prev = ser.length ? ser[ser.length - 1] : (lo + hi) / 2;
+    let v = prev + (Math.random() - 0.5) * (hi - lo) * 0.12;
+    if (Math.random() < 0.03) v += (hi - lo) * 0.3;   // un picco raro
+    v = Math.max(lo, Math.min(hi * 1.15, v));
+    ser.push(v);
+    if (ser.length > 40) ser.shift();
+    $('#fk-v' + i).textContent = i === 0 ? Math.round(v) + '%' : i === 1 ? Math.round(v) + ' MB/s' : v.toFixed(1) + 'k IOPS';
+    const cv = $('#fk-c' + i), dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const max = Math.max(hi, ...ser) * 1.05;
+    g.beginPath();
+    ser.forEach((y, k) => g[k ? 'lineTo' : 'moveTo']((k / 39) * w, h - (y / max) * (h - 2) - 1));
+    g.strokeStyle = '#8a8a86';
+    g.lineWidth = 1.2;
+    g.stroke();
+  });
+  if (Math.random() < 0.3) {
+    fake.lastRtt = Math.max(12, Math.min(60, fake.lastRtt + ri(-4, 4)));
+    $('#fk-rtt').textContent = `rtt ${fake.lastRtt} ms`;
+  }
+}
+
+function fmtAgo(iso) {
+  if (!iso) return '';
+  const m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return 'adesso';
+  if (m < 60) return m + ' min fa';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' h fa';
+  return new Date(iso).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+}
+
+// peer = l'altra metà: "connesso" quando ha l'app aperta (anche lei sulla schermata finta)
+function fkPeer(log) {
+  const on = state.otherOnline;
+  if (fake.peer !== null && fake.peer !== on && log) fkLine(Date.now(), on ? 'sync-02: sessione aperta, stato allineato' : 'sync-02: sessione chiusa');
+  fake.peer = on;
+  $('#fk-peer').textContent = on ? 'connesso' : 'inattivo';
+  $('#fk-peer-dot').className = on ? 'ok' : '';
+  $('#fk-peer-seen').textContent = on ? 'ultima sync adesso' : state.otherSeen ? 'ultima sync ' + fmtAgo(state.otherSeen) : 'peer';
+}
+let peerTimer = null;
+function fkPeerLater() {
+  if (!fake.running) return;
+  clearTimeout(peerTimer);
+  peerTimer = setTimeout(() => fkPeer(true), ri(1500, 4000));   // con calma, come un sistema vero
+}
+
+function fkTimer(fn, ms) { fake.timers.push(setTimeout(fn, ms)); }
+function fkNextLine() {
+  if (!fake.running) return;
+  const pause = Math.random() < 0.12;
+  fkTimer(() => {
+    if (fake.running && document.visibilityState === 'visible') {
+      const pool = fake.mode === 'run' ? FILLERS[fake.story.job % FILLERS.length] : IDLE_FILLERS;
+      fkLine(Date.now(), pick(pool)());
+    }
+    fkNextLine();
+  }, pause ? ri(45, 90) * 1000 : ri(6, 18) * 1000);
+}
+
+async function startFake() {
+  const story = await loadStory();
+  const key = story ? [story.job, story.seed, story.step, story.updated_at].join('|') : 'none';
+  if (fake.running && key === fake.key && fkMode(story) === fake.mode) return;   // già sullo schermo, si continua
+  stopFake();
+  fake.running = true;
+  fake.key = key;
+  fake.story = story;
+  fake.series = [[], [], []];
+  buildFake();
+  fkPeer(false);
+  for (let i = 0; i < 40; i++) fkMetrics();
+  fake.timers.push(setInterval(() => { if (document.visibilityState === 'visible') fkMetrics(); }, 3000));
+  fake.timers.push(setInterval(() => { fkProgress(); fkPeer(false); }, 10000));
+  fkNextLine();
+}
+function stopFake() {
+  fake.running = false;
+  fake.timers.forEach(t => { clearTimeout(t); clearInterval(t); });
+  fake.timers = [];
 }
 
 function showFake() {
@@ -938,23 +1284,11 @@ function showFake() {
   closeSheet();
   closeGifs();
   input.blur();
-  $('#fk-log').textContent = fakeLog();
   show('s-fake');
   liveIcon();
   updateBadge();
+  if (state.brain) startFake().catch(console.error);
 }
-
-$('#fk-retry').onclick = () => {
-  const b = $('#fk-retry');
-  b.disabled = true;
-  b.textContent = 'Connessione…';
-  setTimeout(() => {
-    const t = new Date().toLocaleTimeString('it-IT');
-    $('#fk-log').textContent += '\n' + t + '  nuovo tentativo manuale\n' + t + '  timeout upstream dopo 5000 ms\n' + t + '  servizio non raggiungibile (503)';
-    b.disabled = false;
-    b.textContent = 'Riprova';
-  }, 2400);
-};
 
 // per entrare: tieni premuto circa un secondo sul numero di versione
 let unlockTimer = null;
@@ -995,6 +1329,226 @@ $('#b-panic').onclick = () => {
   navigator.vibrate?.(15);
 };
 
+/* ---------- archivio nascosto: solo su questo dispositivo ----------
+   Ogni messaggio visto qui viene copiato in locale (IndexedDB), file compresi:
+   quando sul server sparisce dopo le tre ore, qui resta. "Archivia" lo segna tra i salvati.
+   Si apre tenendo premuto il logo in alto. L'altra metà non lo vede. */
+const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', urls: [] };
+
+function arcDb() {
+  if (!arc.db) arc.db = new Promise((res, rej) => {
+    const r = indexedDB.open('hb-archive', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('msgs', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return arc.db;
+}
+async function arcReq(mode, fn) {
+  const db = await arcDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('msgs', mode);
+    const req = fn(tx.objectStore('msgs'));
+    tx.oncomplete = () => res(req?.result);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error);
+  });
+}
+function arcInit() {
+  if (!arc.ready) arc.ready = arcReq('readonly', st => st.getAll()).then(all => {
+    for (const r of all || []) { arc.ids.add(r.id); if (r.saved) arc.saved.add(r.id); }
+  }).catch(e => { arc.ready = null; throw e; });
+  return arc.ready;
+}
+
+function archive(m) {
+  if (!m?.id || arc.ids.has(m.id) || arc.queue.some(q => q.id === m.id)) return;
+  arc.queue.push(m);
+  arcPump();
+}
+function arcPump() {
+  if (!arc.running) arc.running = (async () => {
+    try {
+      await arcInit();
+      while (arc.queue.length) {
+        const m = arc.queue.shift();
+        if (arc.ids.has(m.id)) continue;
+        const orig = m.reply_to && state.messages.get(m.reply_to);
+        const rec = {
+          id: m.id, brain_id: m.brain_id, created_at: m.created_at, mine: isMine(m),
+          body: m.body || null, gif_url: m.gif_url || null,
+          file_name: m.file_name || null, file_type: m.file_type || null, file_size: m.file_size || null,
+          quote: orig ? snippet(orig) : null, saved: false, archived_at: new Date().toISOString(), data: null,
+        };
+        if (m.file_path) {
+          try {
+            const { data } = await sb.storage.from('files').createSignedUrl(m.file_path, 120);
+            if (data?.signedUrl) rec.data = await (await fetch(data.signedUrl)).arrayBuffer();
+          } catch (e) { console.error(e); }
+        }
+        try { await arcReq('readwrite', st => st.put(rec)); arc.ids.add(m.id); }
+        catch (e) { console.error(e); }
+      }
+    } finally { arc.running = null; }
+  })();
+  return arc.running;
+}
+
+async function arcSetSaved(id, on) {
+  const m = state.messages.get(id);
+  if (m) archive(m);
+  if (arc.running) await arc.running;
+  const rec = await arcReq('readonly', st => st.get(id));
+  if (!rec) return note('Archiviazione non riuscita');
+  rec.saved = on;
+  await arcReq('readwrite', st => st.put(rec));
+  if (on) arc.saved.add(id); else arc.saved.delete(id);
+  note(on ? 'Archiviato' : 'Tolto dai salvati');
+}
+$('#a-save').onclick = () => {
+  const id = state.sheetFor;
+  closeSheet();
+  if (id) arcSetSaved(id, !arc.saved.has(id)).catch(e => { console.error(e); note('Archiviazione non riuscita'); });
+};
+
+async function openArchive() {
+  $('#menu').hidden = true;
+  closeSheet();
+  input.blur();
+  show('s-archive');
+  await renderArchive();
+}
+async function renderArchive() {
+  arc.urls.forEach(u => URL.revokeObjectURL(u));
+  arc.urls = [];
+  await arcInit().catch(console.error);
+  if (arc.running) await arc.running;
+  let all = [];
+  try { all = await arcReq('readonly', st => st.getAll()) || []; } catch (e) { console.error(e); }
+  all.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const shown = arc.filter === 'saved' ? all.filter(r => r.saved) : all;
+  $('#arc-all').classList.toggle('on', arc.filter === 'all');
+  $('#arc-saved').classList.toggle('on', arc.filter === 'saved');
+  $('#arc-count').textContent = all.length ? `${all.length} messaggi · ${arc.saved.size} salvati` : '';
+  $('#arc-empty').hidden = shown.length > 0;
+  $('#arc-empty').textContent = arc.filter === 'saved' ? 'Nessun messaggio salvato.' : 'Archivio vuoto.';
+  const box = $('#arc-list');
+  box.replaceChildren();
+  let day = '';
+  for (const r of shown) {
+    const d = new Date(r.created_at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (d !== day) {
+      day = d;
+      const h = document.createElement('div');
+      h.className = 'arc-day';
+      h.textContent = d;
+      box.append(h);
+    }
+    box.append(arcItem(r));
+  }
+  box.scrollTop = box.scrollHeight;
+}
+function arcItem(r) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + (r.mine ? 'mine' : 'theirs');
+  el.dataset.id = r.id;
+  if (r.quote) {
+    const q = document.createElement('div');
+    q.className = 'quote';
+    q.textContent = r.quote;
+    el.append(q);
+  }
+  const url = r.data ? URL.createObjectURL(new Blob([r.data], { type: r.file_type || 'application/octet-stream' })) : null;
+  if (url) arc.urls.push(url);
+  if (r.gif_url && GIF_RE.test(r.gif_url)) {
+    const img = document.createElement('img');
+    img.className = 'shot'; img.alt = 'GIF'; img.src = r.gif_url;
+    el.append(img);
+  }
+  if (r.file_name) {
+    if ((r.file_type || '').startsWith('image/') && url) {
+      const img = document.createElement('img');
+      img.className = 'shot'; img.alt = r.file_name; img.src = url;
+      img.onclick = () => arcOpenFile(url, r.file_name);
+      el.append(img);
+    } else {
+      const b = document.createElement('button');
+      b.className = 'file';
+      b.innerHTML = '<span class="ic">◧</span><span><div class="nm"></div><div class="sz"></div></span>';
+      b.querySelector('.nm').textContent = r.file_name;
+      b.querySelector('.sz').textContent = url ? fmtSize(r.file_size || r.data.byteLength) : 'non scaricato';
+      b.onclick = () => url ? arcOpenFile(url, r.file_name) : note('File non disponibile');
+      el.append(b);
+    }
+  }
+  if (r.body) {
+    const t = document.createElement('div');
+    t.className = 'bubble';
+    t.textContent = r.body;
+    el.append(t);
+  }
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = (r.saved ? '★ ' : '') + fmtTime(r.created_at);
+  el.append(meta);
+  return el;
+}
+function arcOpenFile(url, name) {
+  const a = document.createElement('a');
+  a.href = url; a.download = name || 'file';
+  document.body.append(a); a.click(); a.remove();
+}
+
+$('#arc-all').onclick = () => { arc.filter = 'all'; renderArchive(); };
+$('#arc-saved').onclick = () => { arc.filter = 'saved'; renderArchive(); };
+$('#b-arc-back').onclick = () => openChat();
+$('#b-arc-clear').onclick = async () => {
+  if (!confirm('Svuotare l\'archivio su questo dispositivo?\nNon si può annullare.')) return;
+  try {
+    await arcReq('readwrite', st => st.clear());
+    arc.saved.clear();
+    // i messaggi ancora sul server non si ricopiano: restano fuori finché non ne arrivano di nuovi
+    renderArchive();
+  } catch (e) { console.error(e); note('Non riuscito'); }
+};
+// tieni premuto un messaggio dell'archivio per eliminarlo (con conferma)
+{
+  let t = null, start = null;
+  const box = $('#arc-list');
+  box.addEventListener('pointerdown', e => {
+    const el = e.target.closest('.msg');
+    if (!el) return;
+    start = { x: e.clientX, y: e.clientY };
+    t = setTimeout(async () => {
+      t = null;
+      navigator.vibrate?.(12);
+      if (!confirm('Eliminare questo messaggio dall\'archivio?')) return;
+      await arcReq('readwrite', st => st.delete(el.dataset.id)).catch(console.error);
+      arc.saved.delete(el.dataset.id);
+      renderArchive();
+    }, 600);
+  });
+  box.addEventListener('pointermove', e => {
+    if (t && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) { clearTimeout(t); t = null; }
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(t); t = null; }));
+  box.addEventListener('contextmenu', e => { if (e.target.closest('.msg')) e.preventDefault(); });
+}
+
+// per aprire l'archivio: tieni premuto il logo in alto per circa un secondo
+{
+  let t = null, opened = false;
+  const logo = $('#b-menu');
+  logo.addEventListener('pointerdown', () => {
+    opened = false;
+    clearTimeout(t);
+    t = setTimeout(() => { opened = true; navigator.vibrate?.(15); openArchive(); }, 800);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => logo.addEventListener(n, () => clearTimeout(t)));
+  logo.addEventListener('contextmenu', e => e.preventDefault());
+  logo.addEventListener('click', e => { if (opened) { e.stopImmediatePropagation(); opened = false; } }, true);
+}
+
 /* ---------- pulizia: messaggi scaduti e file orfani ---------- */
 async function cleanup() {
   if (!state.brain) return;
@@ -1024,10 +1578,11 @@ async function split(silent = false) {
 }
 
 async function dissolved(message) {
+  stopFake();
   if (state.channel) await sb.removeChannel(state.channel);
   Object.assign(state, {
     brain: null, side: null, channel: null, messages: new Map(), urls: new Map(), reactions: new Map(),
-    myOn: false, otherOn: false, otherOnline: false, pendingFile: null, replyTo: null,
+    myOn: false, otherOn: false, otherOnline: false, otherSeen: null, pendingFile: null, replyTo: null,
     disguised: false, unlocked: false,
   });
   try { localStorage.removeItem('hb-off'); } catch { /* niente memoria */ }
@@ -1041,8 +1596,13 @@ async function dissolved(message) {
 document.addEventListener('visibilitychange', async () => {
   if (!state.channel) return;
   markVisible(document.visibilityState === 'visible');
-  if (document.visibilityState !== 'visible') state.unlocked = false;
-  else if (state.brain?.half_b && !state.myOn) showFake();
+  if (document.visibilityState !== 'visible') {
+    state.unlocked = false;
+    if (state.brain?.half_b) sb.rpc('touch_seen', { p_brain: state.brain.id }).then(() => {});
+  } else {
+    touchSeen();
+    if (state.brain?.half_b && !state.myOn) showFake();
+  }
   updateBadge();
   if (document.visibilityState === 'visible') {
     fitViewport();
@@ -1057,7 +1617,7 @@ document.addEventListener('visibilitychange', async () => {
   }
 });
 
-setInterval(() => { if (state.brain?.half_b) renderMessages(); }, 30_000);
+setInterval(() => { if (state.brain?.half_b) { renderMessages(); renderHeader(); } }, 30_000);
 setInterval(cleanup, 5 * 60_000);
 
 boot();
