@@ -101,7 +101,8 @@ document.body.insertAdjacentHTML('afterbegin', `
       <svg class="logo" id="logo-chat" width="38" height="38" viewBox="0 0 100 100">${HALVES(false, false)}</svg>
     </button>
     <div class="other">
-      <b id="other-avail">non disponibile</b>
+      <b id="other-name"></b>
+      <span id="other-avail">non disponibile</span>
       <span><i class="dot" id="other-dot"></i><span id="other-online">offline</span></span>
     </div>
   </header>
@@ -127,6 +128,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <div class="picker" id="picker" hidden></div>
       <div class="actions">
         <button id="a-reply">Rispondi</button>
+        <button id="a-edit">Modifica</button>
         <button id="a-save">Archivia</button>
         <button id="a-copy">Copia</button>
       </div>
@@ -134,8 +136,12 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
 
   <footer>
+    <div class="replying editing" id="editing" hidden>
+      <div><b>Modifica il messaggio</b><span id="editing-text"></span></div>
+      <button id="b-unedit" aria-label="Annulla modifica">✕</button>
+    </div>
     <div class="replying" id="replying" hidden>
-      <div><b>Rispondi a</b><span id="replying-text"></span></div>
+      <div><b id="replying-who">Rispondi a</b><span id="replying-text"></span></div>
       <button id="b-unreply" aria-label="Annulla risposta">✕</button>
     </div>
     <div class="chip" id="chip" hidden>
@@ -163,7 +169,34 @@ const state = {
   myOn: false, otherOn: false, otherOnline: false, otherSeen: null,
   pendingFile: null, sending: false, replyTo: null, sheetFor: null,
   disguised: false, unlocked: false,
+  editing: null, otherTyping: false, names: { me: '', other: '' },
 };
+
+/* ---------- nomi: due parti di cervello opposte e complementari, scelte a caso ----------
+   Cambiano ogni volta che si apre la chat. Il primo nome tocca a una metà, il secondo all'altra. */
+const PAIRS = [
+  ['Emisfero sinistro', 'Emisfero destro'],
+  ['Area di Broca', 'Area di Wernicke'],
+  ['Corteccia motoria', 'Corteccia sensoriale'],
+  ['Materia grigia', 'Materia bianca'],
+  ['Lobo frontale', 'Lobo occipitale'],
+  ['Cervello', 'Cervelletto'],
+  ['Talamo', 'Ipotalamo'],
+  ['Assone', 'Dendrite'],
+  ['Amigdala', 'Corteccia prefrontale'],
+  ['Ippocampo', 'Neocorteccia'],
+];
+let lastPair = -1;
+function pickNames() {
+  let i = Math.floor(Math.random() * PAIRS.length);
+  if (i === lastPair) i = (i + 1) % PAIRS.length;
+  lastPair = i;
+  const [x, y] = Math.random() < 0.5 ? PAIRS[i] : [...PAIRS[i]].reverse();
+  state.names = { me: x, other: y };
+  if ($('#other-name')) $('#other-name').textContent = y;
+  state.nodes.forEach((el, id) => { const m = state.messages.get(id); if (m) updateQuote(el, m); });
+  if (state.replyTo) setReply(state.replyTo, false);
+}
 const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 
 /* ---------- iPhone: proporzioni fisse anche con la tastiera aperta ---------- */
@@ -307,7 +340,10 @@ function subscribe() {
   const id = state.brain.id;
   const ch = sb.channel('brain:' + id, { config: { presence: { key: state.uid } } });
 
-  ch.on('presence', { event: 'sync' }, () => {
+  ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
+      if (payload?.side && payload.side !== state.side) setTyping(!!payload.on);
+    })
+    .on('presence', { event: 'sync' }, () => {
       // online se almeno un dispositivo dell'altra metà ha l'app aperta
       state.otherOnline = Object.values(ch.presenceState()).flat()
         .some(p => p.side && p.side !== state.side);
@@ -320,7 +356,7 @@ function subscribe() {
       if (waiting && p.new.half_b) startChat();
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'brains' }, p => {
-      if (p.old?.id === state.brain?.id) dissolved('L\'altra metà ha diviso il cervello.');
+      if (p.old?.id === state.brain?.id) dissolved('Il cervello è stato diviso.');
     })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `brain_id=eq.${id}` }, onMsg)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `brain_id=eq.${id}` }, onMsg)
@@ -343,8 +379,10 @@ function subscribe() {
 
 function onMsg(p) {
   if (isCleared(p.new)) return;
+  if (p.eventType === 'INSERT' && !isMine(p.new) && state.otherTyping) setTyping(false);
   state.messages.set(p.new.id, p.new);
   archive(p.new);
+  if (p.new.edited_at) arcEdited(p.new);
   renderMessages();
   markRead();
 }
@@ -498,7 +536,7 @@ function renderHeader() {
   $('#toggle-label').textContent = state.myOn ? 'ON' : 'OFF';
   setLogo($('#logo-chat'), state.myOn, state.otherOn);
   $('#other-avail').textContent = state.otherOn ? 'disponibile' : 'non disponibile';
-  $('#other-online').textContent = state.otherOnline ? 'online'
+  $('#other-online').textContent = state.otherTyping ? 'sta scrivendo…' : state.otherOnline ? 'online'
     : state.otherSeen ? 'visto ' + fmtAgo(state.otherSeen) : 'offline';
   $('#other-dot').classList.toggle('online', state.otherOnline);
   liveIcon();
@@ -641,7 +679,7 @@ function updateQuote(el, m) {
   if (m.reply_to) el.dataset.replyTo = m.reply_to;
   const orig = state.messages.get(el.dataset.replyTo);
   const text = m.reply_to ? snippet(orig) : null;
-  const who = orig ? (isMine(orig) ? 'Tu' : 'L\'altra metà') : '';
+  const who = orig ? (isMine(orig) ? state.names.me : state.names.other) : '';
   q.hidden = false;
   q.classList.toggle('gone', text == null);
   q.innerHTML = '<b></b><span></span>';
@@ -674,6 +712,9 @@ function jumpTo(id) {
 function updateMeta(el, m) {
   updateQuote(el, m);
   updateReacts(el, m);
+  const bubble = el.querySelector('.bubble');
+  if (bubble && m.body && bubble.textContent !== m.body) bubble.textContent = m.body;
+  const ed = m.edited_at ? 'modificato · ' : '';
   const lbl = el.querySelector('.lbl');
   const fuse = el.querySelector('.fuse');
   if (m.read_at) {
@@ -681,11 +722,11 @@ function updateMeta(el, m) {
     const frac = Math.max(0, left / TTL_MS);
     fuse.hidden = false;
     fuse.firstChild.style.width = (frac * 100).toFixed(1) + '%';
-    lbl.textContent = (isMine(m) ? 'letto · ' : '') + 'sparisce tra ' + fmtLeft(left);
+    lbl.textContent = ed + (isMine(m) ? 'letto · ' : '') + 'sparisce tra ' + fmtLeft(left);
     el.style.opacity = (0.35 + 0.65 * frac).toFixed(2);
   } else {
     fuse.hidden = true;
-    lbl.textContent = isMine(m) ? 'inviato · ' + fmtTime(m.created_at) : fmtTime(m.created_at);
+    lbl.textContent = ed + (isMine(m) ? 'inviato · ' + fmtTime(m.created_at) : fmtTime(m.created_at));
     el.style.opacity = 1;
   }
 }
@@ -706,7 +747,44 @@ function autoGrow() {
   input.style.height = 'auto';
   input.style.height = Math.min(input.scrollHeight, 120) + 'px';
 }
-input.addEventListener('input', autoGrow);
+input.addEventListener('input', () => {
+  autoGrow();
+  if (state.editing) return;
+  if (input.value.trim()) sendTyping(); else stopTyping();
+});
+
+/* ---------- "sta scrivendo": un segnale leggero sul canale in tempo reale, niente sul database ---------- */
+let typingSentAt = 0, typingTimer = null;
+function sendTyping() {
+  const now = Date.now();
+  if (!state.channel || now - typingSentAt < 2500) return;
+  typingSentAt = now;
+  state.channel.send({ type: 'broadcast', event: 'typing', payload: { side: state.side, on: true } }).catch(() => {});
+}
+function stopTyping() {
+  if (!typingSentAt) return;
+  typingSentAt = 0;
+  state.channel?.send({ type: 'broadcast', event: 'typing', payload: { side: state.side, on: false } }).catch(() => {});
+}
+function setTyping(on) {
+  clearTimeout(typingTimer);
+  state.otherTyping = on;
+  if (on) typingTimer = setTimeout(() => setTyping(false), 6000);   // se il segnale si perde, sparisce da solo
+  let el = $('#typing');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'typing';
+    el.className = 'msg theirs';
+    el.innerHTML = '<div class="bubble dots"><i></i><i></i><i></i></div>';
+    $('#list').append(el);
+  }
+  const list = $('#list');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+  if (on && el !== list.lastElementChild) list.append(el);
+  el.hidden = !on;
+  if (on && nearBottom) scrollToBottom();
+  renderHeader();
+}
 input.addEventListener('focus', () => { closeGifs(); setTimeout(scrollToBottom, 300); });
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer:coarse)').matches) {
@@ -736,6 +814,7 @@ $('#b-send').addEventListener('pointerdown', e => e.preventDefault());
 $('#b-send').onclick = () => send();
 
 async function send(extra = {}) {
+  if (state.editing && !extra.gif_url) return saveEdit();
   const text = extra.gif_url ? '' : input.value.trim();
   const file = extra.gif_url ? null : state.pendingFile;
   if ((!text && !file && !extra.gif_url) || state.sending) return;
@@ -761,6 +840,7 @@ async function send(extra = {}) {
 
     state.messages.set(data.id, data);
     archive(data);
+    stopTyping();
     setReply(null);
     if (!extra.gif_url) {
       input.value = '';
@@ -880,6 +960,7 @@ function openSheet(id) {
   const mine = state.reactions.get(id)?.get(state.side);
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
+  $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
   $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Archivia';
   input.blur();
   $('#sheet').hidden = false;
@@ -904,13 +985,67 @@ $('#a-copy').onclick = async () => {
   try { await navigator.clipboard.writeText(m?.body || ''); note('Copiato'); } catch { note('Copia non riuscita'); }
 };
 
-function setReply(id) {
+function setReply(id, focus = true) {
   const m = id && state.messages.get(id);
   state.replyTo = m ? id : null;
   $('#replying').hidden = !m;
   if (m) {
+    if (state.editing) setEdit(null);
+    $('#replying-who').textContent = 'Rispondi a ' + (isMine(m) ? state.names.me : state.names.other);
     $('#replying-text').textContent = snippet(m) || '';
+    if (focus) input.focus();
+  }
+}
+
+/* ---------- modifica di un messaggio inviato: solo testo, solo i propri ---------- */
+function setEdit(id) {
+  const m = id && state.messages.get(id);
+  const ok = m && isMine(m) && m.body && !isExpired(m);
+  state.editing = ok ? id : null;
+  $('#editing').hidden = !ok;
+  $('#b-attach').disabled = !!ok;
+  $('#b-send').textContent = ok ? '✓' : '↑';
+  if (ok) {
+    if (state.replyTo) setReply(null);
+    state.pendingFile = null;
+    $('#chip').hidden = true;
+    $('#editing-text').textContent = snippet(m) || '';
+    input.value = m.body;
+    autoGrow();
     input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  } else {
+    input.value = '';
+    autoGrow();
+  }
+}
+$('#b-unedit').onclick = () => setEdit(null);
+$('#a-edit').onclick = () => {
+  const id = state.sheetFor;
+  closeSheet();
+  setEdit(id);
+};
+
+async function saveEdit() {
+  const id = state.editing;
+  const text = input.value.trim();
+  const m = state.messages.get(id);
+  if (!m || !text || state.sending) return;
+  if (text === m.body) return setEdit(null);
+  state.sending = true;
+  $('#b-send').disabled = true;
+  try {
+    const { data, error } = await sb.rpc('edit_message', { p_id: id, p_body: text });
+    if (error) throw error;
+    if (data?.id) { state.messages.set(data.id, data); arcEdited(data); }
+    setEdit(null);
+    renderMessages();
+  } catch (e) {
+    note('Modifica non riuscita: ' + (e.message || e));
+    console.error(e);
+  } finally {
+    state.sending = false;
+    $('#b-send').disabled = false;
   }
 }
 $('#b-unreply').onclick = () => setReply(null);
@@ -919,7 +1054,7 @@ $('#b-unreply').onclick = () => setReply(null);
 let pressTimer = null, pressStart = null;
 const list = $('#list');
 list.addEventListener('pointerdown', e => {
-  const el = e.target.closest('.msg');
+  const el = e.target.closest('.msg[data-id]');
   if (!el || e.target.closest('.quote, .reacts')) return;
   pressStart = { x: e.clientX, y: e.clientY };
   pressTimer = setTimeout(() => { pressTimer = null; openSheet(el.dataset.id); }, 450);
@@ -933,13 +1068,13 @@ list.addEventListener('pointermove', e => {
   clearTimeout(pressTimer); pressTimer = null;
 }));
 list.addEventListener('contextmenu', e => {
-  const el = e.target.closest('.msg');
+  const el = e.target.closest('.msg[data-id]');
   if (el) { e.preventDefault(); openSheet(el.dataset.id); }
 });
 // doppio tocco: ❤️
 let lastTap = { id: null, t: 0 };
 list.addEventListener('click', e => {
-  const el = e.target.closest('.msg');
+  const el = e.target.closest('.msg[data-id]');
   if (!el || e.target.closest('.quote, .reacts, .file')) return;
   const now = Date.now();
   if (lastTap.id === el.dataset.id && now - lastTap.t < 320) {
@@ -951,6 +1086,7 @@ list.addEventListener('click', e => {
 /* ---------- schermata finta e pulsante di emergenza ---------- */
 function openChat() {
   stopFake();
+  if (!$('#s-chat').classList.contains('active')) pickNames();
   state.disguised = false;
   state.unlocked = true;
   show('s-chat');
@@ -1316,7 +1452,7 @@ $('#b-panic').onclick = () => {
   if (!state.brain) return;
   const all = [...state.messages.values()];
   if (!all.length) return note('Niente da cancellare');
-  if (!confirm("Cancellare la chat da questo dispositivo?\nL'altra metà continuerà a vederla.")) return;
+  if (!confirm("Cancellare la chat da questo dispositivo?\nSull'altro dispositivo resta visibile.")) return;
   const last = all.map(m => m.created_at).sort().pop();
   try { localStorage.setItem(clearedKey(), last); } catch { return note('Cancellazione non riuscita'); }
   // i non letti tra quelli cancellati contano come letti: tra 3 ore spariscono anche dal server
@@ -1392,6 +1528,17 @@ function arcPump() {
     } finally { arc.running = null; }
   })();
   return arc.running;
+}
+
+async function arcEdited(m) {
+  try {
+    if (arc.running) await arc.running;
+    const rec = await arcReq('readonly', st => st.get(m.id));
+    if (!rec || rec.body === m.body) return;
+    rec.body = m.body;
+    rec.edited_at = m.edited_at;
+    await arcReq('readwrite', st => st.put(rec));
+  } catch (e) { console.error(e); }
 }
 
 async function arcSetSaved(id, on) {
@@ -1489,7 +1636,7 @@ function arcItem(r) {
   }
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = (r.saved ? '★ ' : '') + fmtTime(r.created_at);
+  meta.textContent = (r.saved ? '★ ' : '') + (r.edited_at ? 'modificato · ' : '') + fmtTime(r.created_at);
   el.append(meta);
   return el;
 }
@@ -1602,6 +1749,7 @@ document.addEventListener('visibilitychange', async () => {
   } else {
     touchSeen();
     if (state.brain?.half_b && !state.myOn) showFake();
+    else if ($('#s-chat').classList.contains('active')) pickNames();
   }
   updateBadge();
   if (document.visibilityState === 'visible') {
