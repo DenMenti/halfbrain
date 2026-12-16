@@ -391,6 +391,7 @@ function onMsg(p) {
   state.messages.set(p.new.id, p.new);
   archive(p.new);
   if (p.new.edited_at) arcEdited(p.new);
+  if (fake.running) setTimeout(() => fkPeer(false), ri(1500, 4000));
   renderMessages();
   markRead();
 }
@@ -1421,9 +1422,11 @@ function fkPeer(log) {
   const on = state.otherOnline;
   if (fake.peer !== null && fake.peer !== on && log) fkLine(Date.now(), on ? 'sync-02: sessione aperta, stato allineato' : 'sync-02: sessione chiusa');
   fake.peer = on;
-  $('#fk-peer').textContent = on ? 'connesso' : 'inattivo';
+  $('#fk-peer').textContent = on ? 'connesso' : state.otherSeen ? fmtAgo(state.otherSeen) : 'inattivo';
   $('#fk-peer-dot').className = on ? 'ok' : '';
-  $('#fk-peer-seen').textContent = on ? 'ultima sync adesso' : state.otherSeen ? 'ultima sync ' + fmtAgo(state.otherSeen) : 'peer';
+  // messaggi dell'altra metà non ancora letti, travestiti da "delta" in attesa di sincronizzazione
+  const n = [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m)).length;
+  $('#fk-peer-seen').textContent = n ? `${n} delta in coda` : 'allineato';
 }
 let peerTimer = null;
 function fkPeerLater() {
