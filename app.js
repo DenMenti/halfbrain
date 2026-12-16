@@ -139,6 +139,7 @@ document.body.insertAdjacentHTML('afterbegin', `
         <button id="a-edit">Modifica</button>
         <button id="a-save">Archivia</button>
         <button id="a-copy">Copia</button>
+        <button id="a-del" class="danger">Elimina</button>
       </div>
     </div>
   </div>
@@ -1503,7 +1504,28 @@ const clearedKey = () => 'hb-cleared-' + state.brain.id;
 function clearedAt() {
   try { return state.brain ? localStorage.getItem(clearedKey()) || '' : ''; } catch { return ''; }
 }
-const isCleared = m => { const c = clearedAt(); return !!c && m.created_at <= c; };
+// singoli messaggi eliminati (sempre solo da questo dispositivo)
+const hiddenKey = () => 'hb-hidden-' + state.brain.id;
+let hiddenCache = { key: null, ids: new Set() };
+function hiddenIds() {
+  if (!state.brain) return new Set();
+  if (hiddenCache.key !== hiddenKey()) {
+    let ids = [];
+    try { ids = JSON.parse(localStorage.getItem(hiddenKey()) || '[]'); } catch {}
+    hiddenCache = { key: hiddenKey(), ids: new Set(ids) };
+  }
+  return hiddenCache.ids;
+}
+function hideId(id) {
+  const ids = hiddenIds();
+  ids.add(id);
+  // i messaggi spariscono comunque dal server: tengo solo gli ultimi 500
+  localStorage.setItem(hiddenKey(), JSON.stringify([...ids].slice(-500)));
+}
+const isCleared = m => {
+  const c = clearedAt();
+  return (!!c && m.created_at <= c) || hiddenIds().has(m.id);
+};
 
 $('#b-panic').onclick = () => {
   if (!state.brain) return;
@@ -1609,6 +1631,33 @@ async function arcSetSaved(id, on) {
   if (on) arc.saved.add(id); else arc.saved.delete(id);
   note(on ? 'Archiviato' : 'Tolto dai salvati');
 }
+// elimina un solo messaggio: da questo dispositivo, archivio compreso. L'altra metà continua a vederlo.
+$('#a-del').onclick = async () => {
+  const id = state.sheetFor;
+  const m = id && state.messages.get(id);
+  closeSheet();
+  if (!m) return;
+  if (!confirm("Eliminare questo messaggio da questo dispositivo?\nSull'altro dispositivo resta visibile.")) return;
+  try { hideId(id); } catch { return note('Eliminazione non riuscita'); }
+  // se era un messaggio dell'altra metà non ancora letto, conta come letto: tra 3 ore sparisce anche dal server
+  if (!isMine(m) && !m.read_at) sb.rpc('mark_read', { ids: [id] }).then(() => {});
+  if (state.replyTo === id) setReply(null);
+  if (state.editing === id) setEdit(null);
+  state.messages.delete(id);
+  state.reactions.delete(id);
+  renderMessages();
+  // via anche dall'archivio nascosto
+  arc.queue = arc.queue.filter(q => q.id !== id);
+  try {
+    if (arc.running) await arc.running;
+    await arcReq('readwrite', st => st.delete(id));
+  } catch (e) { console.error(e); }
+  arc.ids.delete(id);
+  arc.saved.delete(id);
+  navigator.vibrate?.(15);
+  note('Eliminato');
+};
+
 $('#a-save').onclick = () => {
   const id = state.sheetFor;
   closeSheet();

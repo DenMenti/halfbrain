@@ -149,6 +149,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .actions{display:flex;flex-direction:column;border-top:1px solid var(--line)}
 .actions button{padding:13px 8px;text-align:left;font-size:16px}
 .actions button+button{border-top:1px solid var(--line)}
+.actions .danger{color:var(--on)}
 
 /* ---------- scelta della metà ---------- */
 .sides{display:flex;gap:12px;width:100%;max-width:340px}
