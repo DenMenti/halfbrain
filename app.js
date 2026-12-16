@@ -87,6 +87,14 @@ document.body.insertAdjacentHTML('afterbegin', `
   <footer class="arc-foot"><span id="arc-count"></span><button id="b-arc-clear">Svuota archivio</button></footer>
 </section>
 
+<div class="viewer" id="viewer" hidden>
+  <div class="viewer-bar">
+    <button id="b-view-save">Scarica</button>
+    <button id="b-view-close" aria-label="Chiudi">✕</button>
+  </div>
+  <div class="viewer-stage" id="viewer-stage"><img id="viewer-img" alt=""></div>
+</div>
+
 <section class="screen" id="s-chat">
   <header>
     <div class="left">
@@ -623,6 +631,7 @@ function buildMsg(m) {
     img.className = 'shot';
     img.alt = 'GIF';
     img.src = m.gif_url;
+    img.onclick = () => viewLater(m.gif_url, null);
     img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
     el.append(img);
   }
@@ -631,7 +640,7 @@ function buildMsg(m) {
       const img = document.createElement('img');
       img.className = 'shot';
       img.alt = m.file_name || 'immagine';
-      img.onclick = () => download(m);
+      img.onclick = () => viewLater(img.src, () => download(m));
       img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
       signedUrl(m.file_path).then(u => { if (u) img.src = u; });
       el.append(img);
@@ -874,6 +883,49 @@ async function download(m) {
   location.href = data.signedUrl;
 }
 
+/* ---------- visore: le immagini si aprono dentro l'app, senza scaricarle ---------- */
+let viewTimer = null, viewSave = null;
+// un tocco apre il visore; due tocchi rapidi restano il cuore sul messaggio
+function viewLater(src, save) {
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(() => openViewer(src, save), 300);
+}
+function openViewer(src, save) {
+  if (!src) return;
+  viewSave = save;
+  $('#b-view-save').hidden = !save;
+  const img = $('#viewer-img');
+  img.src = src;
+  $('#viewer-stage').classList.remove('zoom');
+  $('#viewer').hidden = false;
+  input.blur();
+}
+function closeViewer() {
+  $('#viewer').hidden = true;
+  $('#viewer-img').removeAttribute('src');
+  viewSave = null;
+}
+$('#b-view-close').onclick = closeViewer;
+$('#b-view-save').onclick = () => { if (viewSave) viewSave(); };
+// tocco sul fondo: chiude; doppio tocco sulla foto: ingrandisce e si scorre col dito
+{
+  let last = 0;
+  $('#viewer-stage').addEventListener('click', e => {
+    if (e.target.id !== 'viewer-img') return closeViewer();
+    const now = Date.now();
+    if (now - last < 320) {
+      const st = $('#viewer-stage'), r = e.target.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+      st.classList.toggle('zoom');
+      if (st.classList.contains('zoom')) {
+        st.scrollLeft = fx * st.scrollWidth - st.clientWidth / 2;
+        st.scrollTop = fy * st.scrollHeight - st.clientHeight / 2;
+      }
+      last = 0;
+    } else last = now;
+  });
+}
+
 /* ---------- GIF (GIPHY) ---------- */
 let gifTimer = null, gifSeq = 0;
 function closeGifs() { $('#gifs').hidden = true; }
@@ -1079,6 +1131,7 @@ list.addEventListener('click', e => {
   const now = Date.now();
   if (lastTap.id === el.dataset.id && now - lastTap.t < 320) {
     lastTap = { id: null, t: 0 };
+    clearTimeout(viewTimer);
     react(el.dataset.id, '❤️');
   } else lastTap = { id: el.dataset.id, t: now };
 });
@@ -1415,6 +1468,7 @@ function stopFake() {
 }
 
 function showFake() {
+  closeViewer();
   state.disguised = true;
   state.unlocked = false;
   closeSheet();
@@ -1610,13 +1664,14 @@ function arcItem(r) {
   if (r.gif_url && GIF_RE.test(r.gif_url)) {
     const img = document.createElement('img');
     img.className = 'shot'; img.alt = 'GIF'; img.src = r.gif_url;
+    img.onclick = () => openViewer(r.gif_url, null);
     el.append(img);
   }
   if (r.file_name) {
     if ((r.file_type || '').startsWith('image/') && url) {
       const img = document.createElement('img');
       img.className = 'shot'; img.alt = r.file_name; img.src = url;
-      img.onclick = () => arcOpenFile(url, r.file_name);
+      img.onclick = () => openViewer(url, () => arcOpenFile(url, r.file_name));
       el.append(img);
     } else {
       const b = document.createElement('button');
