@@ -547,7 +547,7 @@ function renderHeader() {
 // L'icona della scheda mostra sempre le due metà; numero e pallino solo quando sei su ON.
 let favLink = null;
 function liveIcon() {
-  const on = '#ff6a3d', off = '#34313b';
+  const on = '#d86555', off = '#1c2629';
   const g = state.myOn && state.otherOn ? 0 : 3;
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     + '<rect width="100" height="100" rx="22" fill="#111014"/>'
