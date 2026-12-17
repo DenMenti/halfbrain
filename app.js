@@ -116,7 +116,6 @@ document.body.insertAdjacentHTML('afterbegin', `
   </header>
   <div class="menu" id="menu" hidden>
     <button id="b-refresh">Aggiorna</button>
-    <button id="b-style">Stile quaderno</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
 
@@ -1889,23 +1888,6 @@ async function cleanup() {
 $('#b-menu').onclick = e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
 document.addEventListener('click', () => { $('#menu').hidden = true; });
 $('#b-refresh').onclick = () => location.reload();
-/* ---------- stile quaderno (prova): righe, margine rosso, penna blu e nera ---------- */
-function applyStyle() {
-  const on = localStorage.getItem('hb-style') !== 'scuro';   // la prova parte attiva
-  document.body.classList.toggle('quaderno', on);
-  $('#b-style').textContent = on ? 'Stile scuro' : 'Stile quaderno';
-  if (on && !document.getElementById('hb-hand')) {
-    const l = document.createElement('link');
-    l.id = 'hb-hand'; l.rel = 'stylesheet';
-    l.href = 'https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap';
-    document.head.append(l);
-  }
-}
-$('#b-style').onclick = () => {
-  localStorage.setItem('hb-style', document.body.classList.contains('quaderno') ? 'scuro' : 'quaderno');
-  applyStyle();
-};
-applyStyle();
 $('#b-split').onclick = () => split();
 $('#b-cancel').onclick = () => split(true);
 
