@@ -116,6 +116,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </header>
   <div class="menu" id="menu" hidden>
     <button id="b-refresh">Aggiorna</button>
+    <button id="b-style">Stile quaderno</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
 
@@ -137,7 +138,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <div class="actions">
         <button id="a-reply">Rispondi</button>
         <button id="a-edit">Modifica</button>
-        <button id="a-save">Archivia</button>
+        <button id="a-save">Salva</button>
         <button id="a-copy">Copia</button>
         <button id="a-del" class="danger">Elimina</button>
       </div>
@@ -898,7 +899,7 @@ function openViewer(src, save) {
   $('#b-view-save').hidden = !save;
   const img = $('#viewer-img');
   img.src = src;
-  $('#viewer-stage').classList.remove('zoom');
+  vzReset();
   $('#viewer').hidden = false;
   input.blur();
 }
@@ -909,23 +910,86 @@ function closeViewer() {
 }
 $('#b-view-close').onclick = closeViewer;
 $('#b-view-save').onclick = () => { if (viewSave) viewSave(); };
-// tocco sul fondo: chiude; doppio tocco sulla foto: ingrandisce e si scorre col dito
+// due dita: si allarga o si stringe la foto; un dito: si sposta quando è ingrandita;
+// doppio tocco: ingrandisce o torna intera; tocco sul fondo: chiude
+const vz = { s: 1, x: 0, y: 0, pts: new Map(), start: null, lastTap: 0, moved: false };
+function vzApply(anim) {
+  const img = $('#viewer-img');
+  img.style.transition = anim ? 'transform .2s ease' : 'none';
+  img.style.transform = `translate(${vz.x}px, ${vz.y}px) scale(${vz.s})`;
+}
+function vzReset() { vz.s = 1; vz.x = 0; vz.y = 0; vz.pts.clear(); vz.start = null; vzApply(false); }
+function vzClamp() {
+  if (vz.s <= 1) { vz.s = 1; vz.x = 0; vz.y = 0; return; }
+  const img = $('#viewer-img'), w = img.offsetWidth * vz.s, h = img.offsetHeight * vz.s;
+  const st = $('#viewer-stage'), mx = Math.max(0, (w - st.clientWidth) / 2), my = Math.max(0, (h - st.clientHeight) / 2);
+  vz.x = Math.max(-mx, Math.min(mx, vz.x));
+  vz.y = Math.max(-my, Math.min(my, vz.y));
+}
+function vzZoomAt(cx, cy, ns) {
+  // tiene fermo il punto sotto le dita mentre cambia la scala
+  const st = $('#viewer-stage').getBoundingClientRect();
+  const px = cx - (st.left + st.width / 2), py = cy - (st.top + st.height / 2);
+  vz.x = px - (px - vz.x) * (ns / vz.s);
+  vz.y = py - (py - vz.y) * (ns / vz.s);
+  vz.s = ns;
+}
 {
-  let last = 0;
-  $('#viewer-stage').addEventListener('click', e => {
+  const stage = $('#viewer-stage');
+  stage.style.touchAction = 'none';
+  const mid = () => { const p = [...vz.pts.values()]; return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) }; };
+  stage.addEventListener('pointerdown', e => {
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    vz.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    vz.moved = false;
+    if (vz.pts.size === 2) { const m = mid(); vz.start = { d: m.d, s: vz.s, x: m.x, y: m.y }; }
+    else vz.start = { px: e.clientX, py: e.clientY, x: vz.x, y: vz.y };
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!vz.pts.has(e.pointerId)) return;
+    vz.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (vz.pts.size === 2 && vz.start?.d) {
+      const m = mid();
+      const ns = Math.max(1, Math.min(5, vz.start.s * m.d / vz.start.d));
+      vzZoomAt(m.x, m.y, ns);
+      vz.x += m.x - vz.start.x; vz.y += m.y - vz.start.y;
+      vz.start.x = m.x; vz.start.y = m.y; vz.start.s = vz.s; vz.start.d = m.d;
+      vz.moved = true;
+      vzClamp(); vzApply(false);
+    } else if (vz.pts.size === 1 && vz.s > 1 && vz.start?.px !== undefined) {
+      vz.x = vz.start.x + e.clientX - vz.start.px;
+      vz.y = vz.start.y + e.clientY - vz.start.py;
+      if (Math.hypot(e.clientX - vz.start.px, e.clientY - vz.start.py) > 6) vz.moved = true;
+      vzClamp(); vzApply(false);
+    }
+  });
+  const up = e => {
+    try { stage.releasePointerCapture(e.pointerId); } catch {}
+    if (!vz.pts.has(e.pointerId)) return;
+    vz.pts.delete(e.pointerId);
+    if (vz.pts.size === 1) { const p = [...vz.pts.values()][0]; vz.start = { px: p.x, py: p.y, x: vz.x, y: vz.y }; }
+    if (vz.pts.size === 0) vz.start = null;
+  };
+  stage.addEventListener('pointerup', e => {
+    const wasOne = vz.pts.size === 1;
+    up(e);
+    if (!wasOne || vz.moved) return;
     if (e.target.id !== 'viewer-img') return closeViewer();
     const now = Date.now();
-    if (now - last < 320) {
-      const st = $('#viewer-stage'), r = e.target.getBoundingClientRect();
-      const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-      st.classList.toggle('zoom');
-      if (st.classList.contains('zoom')) {
-        st.scrollLeft = fx * st.scrollWidth - st.clientWidth / 2;
-        st.scrollTop = fy * st.scrollHeight - st.clientHeight / 2;
-      }
-      last = 0;
-    } else last = now;
+    if (now - vz.lastTap < 320) {
+      if (vz.s > 1) { vz.s = 1; vz.x = 0; vz.y = 0; } else vzZoomAt(e.clientX, e.clientY, 2.5);
+      vzClamp(); vzApply(true);
+      vz.lastTap = 0;
+    } else vz.lastTap = now;
   });
+  stage.addEventListener('pointercancel', up);
+  // sul Mac: pizzico sul trackpad (arriva come rotella con ctrl)
+  stage.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    vzZoomAt(e.clientX, e.clientY, Math.max(1, Math.min(5, vz.s * Math.exp(-e.deltaY / 100))));
+    vzClamp(); vzApply(false);
+  }, { passive: false });
 }
 
 /* ---------- GIF (GIPHY) ---------- */
@@ -1015,7 +1079,8 @@ function openSheet(id) {
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
   $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
-  $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Archivia';
+  $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Salva';
+  $('#a-del').textContent = isMine(m) ? 'Elimina per tutti' : 'Elimina da questo dispositivo';
   input.blur();
   $('#sheet').hidden = false;
   navigator.vibrate?.(12);
@@ -1629,18 +1694,26 @@ async function arcSetSaved(id, on) {
   rec.saved = on;
   await arcReq('readwrite', st => st.put(rec));
   if (on) arc.saved.add(id); else arc.saved.delete(id);
-  note(on ? 'Archiviato' : 'Tolto dai salvati');
+  note(on ? 'Salvato nell\'archivio' : 'Tolto dai salvati');
 }
-// elimina un solo messaggio: da questo dispositivo, archivio compreso. L'altra metà continua a vederlo.
+// elimina un solo messaggio, archivio compreso.
+// Il proprio sparisce per entrambi (file compreso); quello dell'altra metà solo da questo dispositivo.
 $('#a-del').onclick = async () => {
   const id = state.sheetFor;
   const m = id && state.messages.get(id);
   closeSheet();
   if (!m) return;
-  if (!confirm("Eliminare questo messaggio da questo dispositivo?\nSull'altro dispositivo resta visibile.")) return;
-  try { hideId(id); } catch { return note('Eliminazione non riuscita'); }
-  // se era un messaggio dell'altra metà non ancora letto, conta come letto: tra 3 ore sparisce anche dal server
-  if (!isMine(m) && !m.read_at) sb.rpc('mark_read', { ids: [id] }).then(() => {});
+  if (isMine(m)) {
+    if (!confirm('Eliminare il messaggio per tutti e due?\nNon si può annullare.')) return;
+    const { error } = await sb.rpc('delete_message', { p_id: id });
+    if (error) { console.error(error); return note('Eliminazione non riuscita'); }
+    cleanup().catch(console.error);   // toglie dallo Storage l'eventuale file rimasto orfano
+  } else {
+    if (!confirm("Eliminare questo messaggio da questo dispositivo?\nSull'altro dispositivo resta visibile.")) return;
+    try { hideId(id); } catch { return note('Eliminazione non riuscita'); }
+    // se non era ancora letto, conta come letto: tra 3 ore sparisce anche dal server
+    if (!m.read_at) sb.rpc('mark_read', { ids: [id] }).then(() => {});
+  }
   if (state.replyTo === id) setReply(null);
   if (state.editing === id) setEdit(null);
   state.messages.delete(id);
@@ -1816,6 +1889,23 @@ async function cleanup() {
 $('#b-menu').onclick = e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
 document.addEventListener('click', () => { $('#menu').hidden = true; });
 $('#b-refresh').onclick = () => location.reload();
+/* ---------- stile quaderno (prova): righe, margine rosso, penna blu e nera ---------- */
+function applyStyle() {
+  const on = localStorage.getItem('hb-style') !== 'scuro';   // la prova parte attiva
+  document.body.classList.toggle('quaderno', on);
+  $('#b-style').textContent = on ? 'Stile scuro' : 'Stile quaderno';
+  if (on && !document.getElementById('hb-hand')) {
+    const l = document.createElement('link');
+    l.id = 'hb-hand'; l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap';
+    document.head.append(l);
+  }
+}
+$('#b-style').onclick = () => {
+  localStorage.setItem('hb-style', document.body.classList.contains('quaderno') ? 'scuro' : 'quaderno');
+  applyStyle();
+};
+applyStyle();
 $('#b-split').onclick = () => split();
 $('#b-cancel').onclick = () => split(true);
 
