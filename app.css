@@ -224,31 +224,3 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .viewer-stage img{transform-origin:center;will-change:transform;-webkit-user-drag:none;user-select:none}
 
-/* ================= prova: quaderno a righe, penna blu e nera =================
-   Si attiva e si disattiva dal menu del logo ("Stile quaderno" / "Stile scuro"). */
-body.quaderno{--rule:28px;--paperq:#f4f3ef;--rigo:#b8d2df;--margine:#e59aa2;--bic-blu:#24408e;--bic-nero:#232323}
-body.quaderno #s-chat main{background:var(--paperq)}
-body.quaderno #list{
-  padding:var(--rule) 14px var(--rule) 54px;gap:0;
-  background:
-    linear-gradient(to right,transparent 0 40px,var(--margine) 40px 41px,transparent 41px),
-    repeating-linear-gradient(to bottom,transparent 0 calc(var(--rule) - 1px),var(--rigo) calc(var(--rule) - 1px) var(--rule)),
-    var(--paperq);
-  background-attachment:local,local,local}
-body.quaderno .msg{gap:0;max-width:86%}
-body.quaderno .bubble{background:none!important;border:0!important;border-radius:0;padding:0 2px;
-  font-family:"Patrick Hand","Comic Neue","Segoe Print",cursive;font-size:21px;line-height:var(--rule);letter-spacing:.01em}
-body.quaderno .mine .bubble{color:var(--bic-blu)}
-body.quaderno .theirs .bubble{color:var(--bic-nero)}
-body.quaderno .meta{line-height:var(--rule);height:var(--rule);color:#8e8c86;font-size:12px}
-body.quaderno .quote{background:none;border-left:2px solid var(--margine);border-radius:0;padding:0 8px;
-  font-family:"Patrick Hand",cursive;font-size:16px;line-height:var(--rule);color:#8e8c86}
-body.quaderno .quote b{color:#6f6d68;font-weight:400}
-body.quaderno .file{background:rgba(0,0,0,.04);border:1px dashed #b9b6ae;color:var(--bic-nero);border-radius:4px;margin:2px 0}
-body.quaderno .file .sz{color:#8e8c86}
-body.quaderno .shot{border-radius:2px;margin:6px 0;box-shadow:0 1px 3px rgba(0,0,0,.2)}
-body.quaderno .reacts{background:#fff;border-color:#dcd9d1;margin-top:-4px}
-body.quaderno .bubble.dots{padding:0 2px}
-body.quaderno .bubble.dots i{background:#9a978f}
-body.quaderno #empty{color:#9a978f}
-body.quaderno .fuse{background:#dcd9d1}
