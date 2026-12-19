@@ -2,6 +2,24 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
+// la libreria di Supabase (da jsDelivr) resta in memoria sul telefono: all'apertura
+// si usa subito la copia salvata e intanto se ne scarica una fresca per la volta dopo
+const LIB = 'hb-lib-1';
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.hostname !== 'cdn.jsdelivr.net') return;
+  e.respondWith((async () => {
+    const cache = await caches.open(LIB);
+    const hit = await cache.match(e.request);
+    const fresh = fetch(e.request).then(r => {
+      if (r.ok) cache.put(e.request, r.clone()).catch(() => {});
+      return r;
+    });
+    if (hit) { e.waitUntil(fresh.catch(() => {})); return hit; }
+    return fresh;
+  })());
+});
+
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { /* testo semplice */ }
