@@ -303,8 +303,69 @@ async function enter(hash, side = null) {
     throw error;
   }
   state.pendingHash = null;
+  // su questo dispositivo resta l'impronta della password (non la password): serve a rientrare da soli se la sessione si perde
+  try { localStorage.setItem('hb-key', JSON.stringify({ h: hash, s: data.side })); } catch { /* niente memoria */ }
   enterBrain(data.brain, data.side);
 }
+
+/* ---------- sessione: se il telefono la perde (app ferma a lungo in secondo piano), si rientra da soli ---------- */
+let recovering = null;
+async function ensureAuth() {
+  if (!sb || !state.brain) return true;
+  let { data: { session } } = await sb.auth.getSession();
+  if (session && session.expires_at * 1000 - Date.now() < 60_000) {
+    const r = await sb.auth.refreshSession();
+    session = r.data?.session || null;
+  }
+  if (session && session.user.id === state.uid) return true;
+  return recoverSession();
+}
+function recoverSession() {
+  return recovering ||= (async () => {
+    try {
+      let { data: { session } } = await sb.auth.getSession();
+      if (!session) {
+        const { data, error } = await sb.auth.signInAnonymously();
+        if (error) throw error;
+        session = data.session;
+      }
+      state.uid = session.user.id;
+      let key = null;
+      try { key = JSON.parse(localStorage.getItem('hb-key') || 'null'); } catch { /* niente */ }
+      // questa identità fa già parte del cervello? allora basta così
+      const { data: rows } = await sb.from('members').select('side').eq('user_id', state.uid).eq('brain_id', state.brain.id).limit(1);
+      if (!rows?.length) {
+        if (!key) throw new Error('nessuna impronta salvata');
+        const { error } = await sb.rpc('enter_brain', { p_hash: key.h, p_side: key.s || state.side });
+        if (error) throw error;
+      }
+      await Promise.all([loadMessages(), loadReactions(), loadStatus()]);
+      renderMessages();
+      resubscribe();
+      return true;
+    } catch (e) {
+      console.error(e);
+      // ultima strada: rimettere la password a mano
+      show('s-intro');
+      $('#intro-err').textContent = 'La connessione si è interrotta: inserisci di nuovo la password per rientrare.';
+      return false;
+    } finally { recovering = null; }
+  })();
+}
+if (sb) sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'SIGNED_OUT' && state.brain) setTimeout(() => recoverSession(), 0);
+});
+
+// errori del server in italiano e in parole semplici
+function errIt(e) {
+  const m = String(e?.message || e || '');
+  if (/row-level security|JWT|not authenticated|401|42501/i.test(m) || e?.code === '42501') return 'la connessione si era interrotta, riprova';
+  if (/Failed to fetch|NetworkError|network|Load failed/i.test(m)) return 'niente rete in questo momento';
+  if (/too large|Payload|413/i.test(m)) return 'il file è troppo grande';
+  if (/Messaggio non (modificabile|eliminabile)/.test(m)) return 'il messaggio non c\'è più';
+  return m.length > 80 ? 'errore del server' : m;
+}
+const authError = e => e?.code === '42501' || /row-level security|JWT|not authenticated/i.test(String(e?.message || ''));
 
 async function chooseSide(side) {
   try { await enter(state.pendingHash, side); }
@@ -834,6 +895,7 @@ async function send(extra = {}) {
   $('#b-send').textContent = file ? '…' : '↑';
 
   try {
+    await ensureAuth();
     let fields = { ...extra };
     if (file) {
       const safe = file.name.replace(/[^\w.\-]+/g, '_').slice(-80) || 'file';
@@ -844,9 +906,12 @@ async function send(extra = {}) {
       fields = { file_path: path, file_name: file.name, file_type: file.type || null, file_size: file.size };
     }
     if (state.replyTo && state.messages.has(state.replyTo)) fields.reply_to = state.replyTo;
-    const { data, error } = await sb.from('messages')
+    const insert = () => sb.from('messages')
       .insert({ brain_id: state.brain.id, body: text || null, ...fields })
       .select().single();
+    let { data, error } = await insert();
+    // sessione persa a metà strada: si rientra e si riprova una volta, senza far perdere il messaggio
+    if (error && authError(error) && await recoverSession()) ({ data, error } = await insert());
     if (error) throw error;
 
     state.messages.set(data.id, data);
@@ -861,7 +926,7 @@ async function send(extra = {}) {
     }
     renderMessages(true);
   } catch (e) {
-    note('Invio non riuscito: ' + (e.message || e));
+    note('Invio non riuscito: ' + errIt(e));
     console.error(e);
   } finally {
     state.sending = false;
@@ -1153,13 +1218,15 @@ async function saveEdit() {
   state.sending = true;
   $('#b-send').disabled = true;
   try {
-    const { data, error } = await sb.rpc('edit_message', { p_id: id, p_body: text });
+    await ensureAuth();
+    let { data, error } = await sb.rpc('edit_message', { p_id: id, p_body: text });
+    if (error && authError(error) && await recoverSession()) ({ data, error } = await sb.rpc('edit_message', { p_id: id, p_body: text }));
     if (error) throw error;
     if (data?.id) { state.messages.set(data.id, data); arcEdited(data); }
     setEdit(null);
     renderMessages();
   } catch (e) {
-    note('Modifica non riuscita: ' + (e.message || e));
+    note('Modifica non riuscita: ' + errIt(e));
     console.error(e);
   } finally {
     state.sending = false;
@@ -1911,7 +1978,7 @@ async function dissolved(message) {
     myOn: false, otherOn: false, otherOnline: false, otherSeen: null, pendingFile: null, replyTo: null,
     disguised: false, unlocked: false,
   });
-  try { localStorage.removeItem('hb-off'); } catch { /* niente memoria */ }
+  try { localStorage.removeItem('hb-off'); localStorage.removeItem('hb-key'); } catch { /* niente memoria */ }
   state.nodes.forEach(el => el.remove());
   state.nodes.clear();
   $('#intro-err').textContent = message;
@@ -1926,6 +1993,7 @@ document.addEventListener('visibilitychange', async () => {
     state.unlocked = false;
     if (state.brain?.half_b) sb.rpc('touch_seen', { p_brain: state.brain.id }).then(() => {});
   } else {
+    ensureAuth().catch(console.error);
     touchSeen();
     if (state.brain?.half_b && !state.myOn) showFake();
     else if ($('#s-chat').classList.contains('active')) pickNames();
