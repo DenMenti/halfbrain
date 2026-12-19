@@ -283,8 +283,26 @@ async function boot() {
     }
     state.uid = session.user.id;
 
-    const { data: rows, error } = await sb.from('members').select('side, brains(*)')
+    // avvio veloce: se questo dispositivo ricorda già il cervello, si entra subito
+    // e il controllo col server si fa intanto, senza far aspettare
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem('hb-brain') || 'null'); } catch { /* niente */ }
+    const check = sb.from('members').select('side, brains(*)')
       .eq('user_id', state.uid).order('created_at', { ascending: false }).limit(1);
+    if (last?.uid === state.uid && last.brain?.id) {
+      enterBrain(last.brain, last.side);
+      check.then(({ data: rows, error }) => {
+        if (error) return;
+        const row = rows?.[0];
+        if (!row?.brains) return dissolved('Il cervello non esiste più.');
+        if (row.brains.id !== state.brain?.id) return location.reload();
+        rememberBrain(row.brains, row.side);
+        if (row.brains.half_b && !state.brain.half_b) { state.brain = row.brains; startChat(); }
+        else state.brain = row.brains;
+      });
+      return;
+    }
+    const { data: rows, error } = await check;
     if (error) throw error;
     if (rows.length && rows[0].brains) return enterBrain(rows[0].brains, rows[0].side);
     show('s-intro');
@@ -398,9 +416,14 @@ $('#pw-form').onsubmit = async e => {
 };
 
 /* ---------- cervello ---------- */
+function rememberBrain(brain, side) {
+  try { localStorage.setItem('hb-brain', JSON.stringify({ uid: state.uid, brain, side })); } catch { /* niente memoria */ }
+}
+
 function enterBrain(brain, side) {
   state.brain = brain;
   state.side = side;
+  rememberBrain(brain, side);
   subscribe();
   if (brain.half_b) startChat();
   else show('s-wait');
@@ -1978,7 +2001,7 @@ async function dissolved(message) {
     myOn: false, otherOn: false, otherOnline: false, otherSeen: null, pendingFile: null, replyTo: null,
     disguised: false, unlocked: false,
   });
-  try { localStorage.removeItem('hb-off'); localStorage.removeItem('hb-key'); } catch { /* niente memoria */ }
+  try { localStorage.removeItem('hb-off'); localStorage.removeItem('hb-key'); localStorage.removeItem('hb-brain'); } catch { /* niente memoria */ }
   state.nodes.forEach(el => el.remove());
   state.nodes.clear();
   $('#intro-err').textContent = message;
