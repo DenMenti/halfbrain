@@ -109,6 +109,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="st-close" aria-label="Chiudi">✕</button>
   </div>
   <div class="st-stage" id="st-stage"></div>
+  <div class="st-music" id="st-music" hidden></div>
   <div class="st-cap" id="st-cap" hidden></div>
   <div class="st-seen" id="st-seen" hidden></div>
   <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button aria-label="Invia">↑</button></form>
@@ -120,7 +121,9 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="st-colors" id="stn-colors"></div>
     <button id="stn-post" class="post">Pubblica</button>
   </div>
+  <button id="stn-mus" class="st-musadd">♪ Aggiungi musica</button>
   <div class="st-stage" id="stn-stage"></div>
+  <div class="st-mchip" id="stn-mchip" hidden><img alt=""><span></span><button aria-label="Togli la musica">✕</button></div>
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
 </div>
 <input type="file" id="st-file" accept="image/*,video/*" hidden>
@@ -2990,6 +2993,30 @@ $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive
 /* ---------- storie: 24 ore, poi spariscono dal server ---------- */
 const ST_COLORS = ['#e9675f', '#2f5d4a', '#2b2933', '#c9963b', '#3f5f8f', '#7b4f8e'];
 const ST_MS = 5000;
+const ST_MUSIC_MS = 30000;   // con la musica la storia resta di più: il tempo di un ascolto
+// il lettore di Spotify sotto le barre; toccarlo ferma il conto alla rovescia
+function stMusicShow(s) {
+  const box = $('#st-music');
+  box.replaceChildren();
+  box.hidden = !s?.music;
+  $('#story').classList.toggle('has-music', !!s?.music);
+  if (!s?.music) return;
+  const f = document.createElement('iframe');
+  f.src = 'https://open.spotify.com/embed/' + s.music + '?utm_source=generator&theme=0';
+  f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
+  f.loading = 'eager';
+  f.title = s.music_title || 'Spotify';
+  const a = document.createElement('a');
+  a.href = spUrl(s.music);
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = 'Apri in Spotify';
+  a.onclick = () => stPause(true);
+  box.append(f, a);
+}
+window.addEventListener('blur', () => {
+  setTimeout(() => { if (st.list && document.activeElement?.closest?.('#st-music')) stPause(true); }, 0);
+});
 const stAlive = s => Date.parse(s.expires_at) > Date.now();
 const theirStories = () => [...state.stories.values()].filter(s => stAlive(s) && s.side !== state.side)
   .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -3040,7 +3067,7 @@ $('#b-st-new').onclick = () => pickMenu('Nuova storia · visibile 24 ore', [
 });
 
 /* --- composizione --- */
-const stn = { file: null, url: null, bg: ST_COLORS[0] };
+const stn = { file: null, url: null, bg: ST_COLORS[0], music: null };
 $('#stn-colors').replaceChildren(...ST_COLORS.map(c => {
   const b = document.createElement('button');
   b.style.background = c;
@@ -3071,6 +3098,7 @@ function stNew(file) {
   const t = $('#stn-text');
   t.value = '';
   t.placeholder = file ? 'Aggiungi una didascalia…' : 'Scrivi…';
+  stnMusic(null);
   stnPaint();
   $('#st-new').hidden = false;
   input.blur();
@@ -3081,16 +3109,59 @@ function stnClose() {
   $('#stn-stage').replaceChildren();
   if (stn.url) URL.revokeObjectURL(stn.url);
   stn.url = null; stn.file = null;
+  stnMusic(null);
 }
 $('#stn-cancel').onclick = stnClose;
+
+/* --- musica da Spotify: si incolla il link del brano --- */
+const SP_RE = /(?:open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:embed\/)?|spotify:)(track|album|playlist|episode|show|artist)[/:]([A-Za-z0-9]{22})/i;
+const spUrl = ref => 'https://open.spotify.com/' + ref;
+function spParse(text) {
+  const m = SP_RE.exec(text || '');
+  return m ? m[1].toLowerCase() + '/' + m[2] : null;
+}
+async function spInfo(link) {
+  try {
+    const r = await fetch('https://open.spotify.com/oembed?url=' + encodeURIComponent(link));
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+function stnMusic(m) {
+  stn.music = m;
+  const chip = $('#stn-mchip');
+  chip.hidden = !m;
+  $('#stn-mus').hidden = !!m;
+  if (!m) return;
+  const img = chip.querySelector('img');
+  img.hidden = !m.art;
+  img.src = m.art || '';
+  chip.querySelector('span').textContent = m.title;
+}
+$('#stn-mchip button').onclick = () => stnMusic(null);
+$('#stn-mus').onclick = async () => {
+  const raw = (prompt('Incolla il link di Spotify\n(nell\'app: Condividi → Copia link)') || '').trim();
+  if (!raw) return;
+  const link = (raw.match(/https?:\/\/\S+/) || [raw])[0];
+  let ref = spParse(link);
+  const btn = $('#stn-mus');
+  btn.disabled = true;
+  // i link corti (spotify.link) li risolve Spotify stesso
+  const info = /spotify/i.test(link) ? await spInfo(ref ? spUrl(ref) : link) : null;
+  btn.disabled = false;
+  if (!ref && info?.iframe_url) ref = spParse(info.iframe_url);
+  if (!ref) return note('Non è un link di Spotify che riesco a leggere');
+  const art = /^https:\/\/[a-z0-9.-]+\.(spotifycdn\.com|scdn\.co)\//.test(info?.thumbnail_url || '') ? info.thumbnail_url : null;
+  stnMusic({ ref, title: (info?.title || 'Brano su Spotify').slice(0, 300), art });
+};
 $('#stn-post').onclick = async () => {
   const body = $('#stn-text').value.trim();
-  if (!stn.file && !body) return $('#stn-text').focus();
+  if (!stn.file && !body && !stn.music) return $('#stn-text').focus();
   const btn = $('#stn-post');
   btn.disabled = true; btn.textContent = '…';
   try {
     await ensureAuth();
     const row = { brain_id: state.brain.id, body: body || null };
+    if (stn.music) Object.assign(row, { music: stn.music.ref, music_title: stn.music.title, music_art: stn.music.art });
     if (stn.file) {
       const f = stn.file;
       const safe = f.name.replace(/[^\w.\-]+/g, '_').slice(-60) || 'storia';
@@ -3131,6 +3202,7 @@ function closeStories() {
   cancelAnimationFrame(st.raf);
   st.el?.pause?.();
   $('#st-stage').replaceChildren();
+  stMusicShow(null);
   $('#story').hidden = true;
   $('#st-input').value = '';
   st.list = null; st.el = null;
@@ -3144,10 +3216,21 @@ async function stShow() {
   const stage = $('#st-stage');
   stage.replaceChildren();
   $('#story').style.background = s.kind === 'text' ? (s.bg || ST_COLORS[0]) : '#000';
-  st.el = null; st.dur = ST_MS; st.paused = true;
+  st.el = null; st.dur = s.music ? ST_MUSIC_MS : ST_MS; st.paused = true;
+  stMusicShow(s);
   stInfo();
   $('#st-save').textContent = arc.saved.has('story-' + s.id) ? 'Salvata ✓' : 'Salva';
-  if (s.kind === 'text') {
+  if (s.kind === 'text' && !s.body && s.music) {
+    // solo musica: al centro la copertina
+    const a = document.createElement('div');
+    a.className = 'st-art';
+    if (s.music_art) { const i = document.createElement('img'); i.src = s.music_art; i.alt = ''; a.append(i); }
+    const t = document.createElement('p');
+    t.textContent = s.music_title || 'Spotify';
+    a.append(t);
+    stage.append(a);
+    $('#st-cap').hidden = true;
+  } else if (s.kind === 'text') {
     const t = document.createElement('div');
     t.className = 'st-text';
     t.textContent = s.body;
@@ -3238,7 +3321,8 @@ $('#st-reply').onsubmit = async e => {
   const s = st.list?.[st.i];
   const text = $('#st-input').value.trim();
   if (!s || !text) return;
-  const what = s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
+  const what = s.kind === 'text' && !s.body ? '♪ ' + (s.music_title || 'Spotify')
+    : s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
     : s.kind === 'video' ? 'video' : 'foto';
   try {
     await ensureAuth();
@@ -3265,7 +3349,8 @@ $('#st-save').onclick = async () => {
   }
   await arcPut({
     id: 'story-' + s.id, brain_id: s.brain_id, created_at: s.created_at, mine: s.side === state.side,
-    body: s.body || null, gif_url: null, quote: 'Storia', story: true, bg: s.bg || null,
+    body: [s.body, s.music && `♪ ${s.music_title || 'Spotify'} · ${spUrl(s.music)}`].filter(Boolean).join('\n') || null,
+    gif_url: null, quote: 'Storia', story: true, bg: s.bg || null,
     file_name: s.file_path ? (s.kind === 'video' ? 'storia.mp4' : 'storia.jpg') : null,
     file_type: s.file_type || null, file_size: s.file_size || null, data,
   });
