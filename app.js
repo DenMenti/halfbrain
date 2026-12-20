@@ -127,6 +127,13 @@ document.body.insertAdjacentHTML('afterbegin', `
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
 </div>
 <input type="file" id="st-file" accept="image/*,video/*" hidden>
+
+<div class="crop" id="crop" hidden>
+  <div class="crop-top"><button id="crop-cancel">Annulla</button><b id="crop-title">Istantanea</b><button id="crop-ok" class="post">Invia</button></div>
+  <div class="crop-stage" id="crop-stage"><img id="crop-img" alt=""><div class="crop-frame" id="crop-frame"></div></div>
+  <div class="crop-aspects" id="crop-aspects"></div>
+  <p class="crop-hint">Allarga con due dita e sposta: parte solo quello che sta nel riquadro</p>
+</div>
 <input type="file" id="st-cam" accept="image/*,video/*" capture="environment" hidden>
 
 <div class="askpop" id="askpop" hidden>
@@ -1481,6 +1488,159 @@ function pickMenu(title, items) {
 function closePick() { $('#pick').hidden = true; }
 $('#pick').addEventListener('click', e => { if (e.target.id === 'pick') closePick(); });
 
+/* ---------- pizzico e trascinamento (storie e ritaglio) ----------
+   o.apply(z) disegna, o.clamp(z) tiene nei limiti, o.min/o.max la scala,
+   o.pan(z) dice se un dito solo sposta, o.down/o.up avvisano chi lo usa */
+function gestures(stage, o) {
+  const z = { s: 1, x: 0, y: 0 }, pts = new Map();
+  let g = null, moved = false;
+  const on = () => !o.enabled || o.enabled();
+  const mid = () => { const p = [...pts.values()]; return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1 }; };
+  const lim = v => Math.max(o.min ?? 1, Math.min(o.max ?? 5, v));
+  const zoomAt = (cx, cy, ns) => {
+    const r = stage.getBoundingClientRect();
+    const px = cx - (r.left + r.width / 2), py = cy - (r.top + r.height / 2);
+    z.x = px - (px - z.x) * (ns / z.s);
+    z.y = py - (py - z.y) * (ns / z.s);
+    z.s = ns;
+  };
+  const draw = anim => { o.clamp?.(z); o.apply(z, anim); };
+  const one = () => { const p = [...pts.values()][0]; g = { px: p.x, py: p.y, x: z.x, y: z.y }; };
+  stage.addEventListener('pointerdown', e => {
+    if (!on()) return;
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { moved = false; one(); }
+    if (pts.size === 2) { const m = mid(); g = { d: m.d, x: m.x, y: m.y }; moved = true; }
+    o.down?.(e, pts.size, z);
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2 && g?.d) {
+      const m = mid();
+      zoomAt(m.x, m.y, lim(z.s * m.d / g.d));
+      z.x += m.x - g.x; z.y += m.y - g.y;
+      g = { d: m.d, x: m.x, y: m.y };
+      draw(false);
+    } else if (pts.size === 1 && g?.px !== undefined) {
+      const dx = e.clientX - g.px, dy = e.clientY - g.py;
+      if (Math.hypot(dx, dy) > 6) moved = true;
+      if (moved && o.pan?.(z)) { z.x = g.x + dx; z.y = g.y + dy; draw(false); }
+    }
+  });
+  const end = (e, cancel) => {
+    try { stage.releasePointerCapture(e.pointerId); } catch {}
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size === 1) one();
+    if (pts.size === 0) { g = null; o.up?.(e, !cancel && !moved, z); }
+  };
+  stage.addEventListener('pointerup', e => end(e, false));
+  stage.addEventListener('pointercancel', e => end(e, true));
+  // sul Mac: pizzico sul trackpad (arriva come rotella con ctrl)
+  stage.addEventListener('wheel', e => {
+    if (!e.ctrlKey || !on()) return;
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, lim(z.s * Math.exp(-e.deltaY / 100)));
+    draw(false);
+    o.wheel?.(z);
+  }, { passive: false });
+  return {
+    z,
+    reset(anim) { z.s = 1; z.x = 0; z.y = 0; pts.clear(); g = null; o.apply(z, anim); },
+    redraw: draw,
+  };
+}
+// il mezzo dell'immagine resta dentro il riquadro (storie, dove la foto può anche non riempire)
+function keepCenterIn(z, w, h) {
+  z.x = Math.max(-w / 2, Math.min(w / 2, z.x));
+  z.y = Math.max(-h / 2, Math.min(h / 2, z.y));
+}
+// la foto (o il video) ingrandita copre il riquadro e non scopre i bordi
+function keepCover(z, iw, ih, fw, fh) {
+  const mx = Math.max(0, (iw * z.s - fw) / 2), my = Math.max(0, (ih * z.s - fh) / 2);
+  z.x = Math.max(-mx, Math.min(mx, z.x));
+  z.y = Math.max(-my, Math.min(my, z.y));
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+const canvasFile = (cv, name) => new Promise(res => cv.toBlob(b => res(b ? new File([b], name, { type: 'image/jpeg' }) : null), 'image/jpeg', 0.9));
+
+/* ---------- ritaglio di una foto prima di mandarla come istantanea ---------- */
+const CROP_ASPECTS = [['Originale', 0], ['1:1', 1], ['4:5', 4 / 5], ['3:4', 3 / 4], ['9:16', 9 / 16], ['16:9', 16 / 9]];
+const crop = { file: null, url: null, img: null, a: 0, fw: 0, fh: 0, base: 1, done: null };
+const cropG = gestures($('#crop-stage'), {
+  enabled: () => !!crop.img, min: 1, max: 8, pan: () => true,
+  clamp: z => keepCover(z, crop.img.naturalWidth * crop.base, crop.img.naturalHeight * crop.base, crop.fw, crop.fh),
+  apply: (z, anim) => {
+    const i = $('#crop-img');
+    i.style.transition = anim ? 'transform .2s ease' : 'none';
+    i.style.transform = `translate(-50%, -50%) translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  },
+});
+function cropLayout() {
+  if (!crop.img) return;
+  const st = $('#crop-stage'), W = st.clientWidth - 32, H = st.clientHeight - 32;
+  const nw = crop.img.naturalWidth, nh = crop.img.naturalHeight;
+  const a = crop.a || nw / nh;
+  crop.fw = Math.min(W, H * a); crop.fh = crop.fw / a;
+  crop.base = Math.max(crop.fw / nw, crop.fh / nh);
+  const f = $('#crop-frame');
+  f.style.width = crop.fw + 'px'; f.style.height = crop.fh + 'px';
+  const i = $('#crop-img');
+  i.style.width = nw * crop.base + 'px'; i.style.height = nh * crop.base + 'px';
+  [...$('#crop-aspects').children].forEach((b, k) => b.classList.toggle('on', CROP_ASPECTS[k][1] === crop.a));
+  cropG.reset(false);
+}
+$('#crop-aspects').replaceChildren(...CROP_ASPECTS.map(([label, a]) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => { crop.a = a; cropLayout(); };
+  return b;
+}));
+window.addEventListener('resize', () => { if (!$('#crop').hidden) cropLayout(); });
+// apre il ritaglio e restituisce il file da mandare (l'originale se non si è toccato niente), o null
+async function cropPhoto(file, okLabel) {
+  crop.file = file;
+  crop.url = URL.createObjectURL(file);
+  try { crop.img = await loadImg(crop.url); } catch { URL.revokeObjectURL(crop.url); return file; }
+  $('#crop-img').src = crop.url;
+  $('#crop-ok').textContent = okLabel;
+  crop.a = 0;
+  $('#crop').hidden = false;
+  input.blur();
+  cropLayout();
+  return new Promise(res => { crop.done = res; });
+}
+function cropClose(result) {
+  $('#crop').hidden = true;
+  $('#crop-img').removeAttribute('src');
+  if (crop.url) URL.revokeObjectURL(crop.url);
+  const done = crop.done;
+  Object.assign(crop, { file: null, url: null, img: null, done: null });
+  done?.(result);
+}
+$('#crop-cancel').onclick = () => cropClose(null);
+$('#crop-ok').onclick = async () => {
+  const { img, file, a } = crop, z = cropG.z;
+  if (!img) return;
+  if (!a && z.s === 1) return cropClose(file);   // intera: parte l'originale
+  const k = crop.base * z.s;
+  const sw = crop.fw / k, sh = crop.fh / k;
+  const sx = img.naturalWidth / 2 - (crop.fw / 2 + z.x) / k;
+  const sy = img.naturalHeight / 2 - (crop.fh / 2 + z.y) / k;
+  const r = Math.min(1, 2560 / Math.max(sw, sh));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(sw * r); cv.height = Math.round(sh * r);
+  const cx = cv.getContext('2d');
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  $('#crop-ok').disabled = true;
+  const out = await canvasFile(cv, 'istantanea.jpg');
+  $('#crop-ok').disabled = false;
+  cropClose(out || file);
+};
+
 /* ---------- istantanee: si aprono una volta sola ---------- */
 $('#b-once').onclick = () => {
   const n = replayable().length;
@@ -1516,12 +1676,17 @@ function replayMenu() {
   ]);
 }
 ['#once-cam', '#once-lib'].forEach(sel => {
-  $(sel).onchange = () => {
-    const f = $(sel).files[0];
+  $(sel).onchange = async () => {
+    let f = $(sel).files[0];
     $(sel).value = '';
     if (!f) return;
     if (!/^(image|video)\//.test(f.type || '')) return note('Solo foto o video');
     if (f.size > MAX_FILE) return note('File troppo grande (max 25 MB)');
+    // una foto passa dal ritaglio: si può tenere solo una parte
+    if (f.type.startsWith('image/')) {
+      f = await cropPhoto(f, sel === '#once-cam' ? 'Invia' : 'Fatto');
+      if (!f) return;
+    }
     state.pendingFile = f;
     state.pendingOnce = true;
     $('#chip-name').textContent = `Istantanea · ${(f.type || '').startsWith('video/') ? 'video' : 'foto'} · ${fmtSize(f.size)}`;
@@ -3067,7 +3232,40 @@ $('#b-st-new').onclick = () => pickMenu('Nuova storia · visibile 24 ore', [
 });
 
 /* --- composizione --- */
-const stn = { file: null, url: null, bg: ST_COLORS[0], music: null };
+const stn = { file: null, url: null, bg: ST_COLORS[0], music: null, img: null };
+// la foto della storia si allarga con due dita e si sposta: si pubblica come la si vede
+const stnG = gestures($('#stn-stage'), {
+  enabled: () => !!stn.img, min: 1, max: 6, pan: () => true,
+  clamp: z => { const r = $('#stn-stage'); keepCenterIn(z, r.clientWidth, r.clientHeight); },
+  apply: (z, anim) => {
+    if (!stn.img) return;
+    stn.img.style.transition = anim ? 'transform .2s ease' : 'none';
+    stn.img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  },
+  up: (e, tap) => { if (tap) $('#stn-text').focus(); },
+});
+// disegna la storia come appare: foto sfocata a riempire, sopra la foto inquadrata
+async function stnRender() {
+  const stage = $('#stn-stage'), W = stage.clientWidth, H = stage.clientHeight, el = stn.img;
+  const img = await loadImg(stn.url);
+  const nw = img.naturalWidth, nh = img.naturalHeight;
+  const OUT = 1440, k = OUT / W;
+  const cv = document.createElement('canvas');
+  cv.width = OUT; cv.height = Math.round(H * k);
+  const cx = cv.getContext('2d');
+  // sfocatura che funziona anche dove il canvas non ha "filter": si rimpicciolisce e si riallarga
+  const tiny = document.createElement('canvas');
+  const c = Math.max(cv.width / nw, cv.height / nh);
+  tiny.width = 24; tiny.height = Math.max(1, Math.round(24 * cv.height / cv.width));
+  tiny.getContext('2d').drawImage(img, (nw - cv.width / c) / 2, (nh - cv.height / c) / 2, cv.width / c, cv.height / c, 0, 0, tiny.width, tiny.height);
+  cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+  cx.drawImage(tiny, 0, 0, cv.width, cv.height);
+  cx.fillStyle = 'rgba(0,0,0,.38)';
+  cx.fillRect(0, 0, cv.width, cv.height);
+  const z = stnG.z, dw = el.offsetWidth * z.s, dh = el.offsetHeight * z.s;
+  cx.drawImage(img, (W / 2 + z.x - dw / 2) * k, (H / 2 + z.y - dh / 2) * k, dw * k, dh * k);
+  return canvasFile(cv, 'storia.jpg');
+}
 $('#stn-colors').replaceChildren(...ST_COLORS.map(c => {
   const b = document.createElement('button');
   b.style.background = c;
@@ -3086,14 +3284,25 @@ function stNew(file) {
   stn.url = file ? URL.createObjectURL(file) : null;
   const stage = $('#stn-stage');
   stage.replaceChildren();
+  stnG.reset(false);
+  stn.img = null;
+  const vid = !!file && file.type.startsWith('video/');
   if (file) {
-    const vid = file.type.startsWith('video/');
+    if (!vid) {
+      // dietro, la stessa foto sfocata riempie lo schermo quando la si rimpicciolisce o sposta
+      const bd = document.createElement('img');
+      bd.className = 'st-bd';
+      bd.src = stn.url;
+      stage.append(bd);
+    }
     const m = document.createElement(vid ? 'video' : 'img');
     m.src = stn.url;
     if (vid) { m.autoplay = true; m.loop = true; m.muted = true; m.playsInline = true; }
+    else stn.img = m;
     stage.append(m);
   }
   $('#st-new').classList.toggle('media', !!file);
+  $('#st-new').classList.toggle('photo', !!file && !vid);
   $('#stn-colors').hidden = !!file;
   const t = $('#stn-text');
   t.value = '';
@@ -3108,7 +3317,7 @@ function stnClose() {
   $('#st-new').hidden = true;
   $('#stn-stage').replaceChildren();
   if (stn.url) URL.revokeObjectURL(stn.url);
-  stn.url = null; stn.file = null;
+  stn.url = null; stn.file = null; stn.img = null;
   stnMusic(null);
 }
 $('#stn-cancel').onclick = stnClose;
@@ -3163,7 +3372,8 @@ $('#stn-post').onclick = async () => {
     const row = { brain_id: state.brain.id, body: body || null };
     if (stn.music) Object.assign(row, { music: stn.music.ref, music_title: stn.music.title, music_art: stn.music.art });
     if (stn.file) {
-      const f = stn.file;
+      let f = stn.file;
+      if (stn.img) f = (await stnRender().catch(e => { console.error(e); return null; })) || f;
       const safe = f.name.replace(/[^\w.\-]+/g, '_').slice(-60) || 'storia';
       const path = `${state.brain.id}/story-${crypto.randomUUID()}-${safe}`;
       const { error } = await sb.storage.from('files').upload(path, f, { contentType: f.type || 'application/octet-stream' });
@@ -3217,6 +3427,7 @@ async function stShow() {
   stage.replaceChildren();
   $('#story').style.background = s.kind === 'text' ? (s.bg || ST_COLORS[0]) : '#000';
   st.el = null; st.dur = s.music ? ST_MUSIC_MS : ST_MS; st.paused = true;
+  stZ.reset(false);
   stMusicShow(s);
   stInfo();
   $('#st-save').textContent = arc.saved.has('story-' + s.id) ? 'Salvata ✓' : 'Salva';
@@ -3296,23 +3507,41 @@ function stGo(d) {
   if (st.i >= st.list.length) return closeStories();
   stShow();
 }
-{
-  // tocco a sinistra: indietro; a destra: avanti; tieni premuto: pausa
-  const stage = $('#st-stage');
-  stage.addEventListener('pointerdown', () => {
-    st.held = false;
+// tocco a sinistra: indietro; a destra: avanti; tieni premuto: pausa;
+// due dita: si ingrandisce e la storia si ferma; da ingrandita un dito sposta, un tocco torna intera
+const stZ = gestures($('#st-stage'), {
+  min: 1, max: 5,
+  pan: z => z.s > 1,
+  clamp: z => {
+    const el = st.el, stage = $('#st-stage');
+    if (!el || z.s <= 1) { z.s = Math.max(1, z.s); if (z.s === 1) { z.x = 0; z.y = 0; } return; }
+    keepCover(z, el.offsetWidth, el.offsetHeight, stage.clientWidth, stage.clientHeight);
+  },
+  apply: (z, anim) => {
+    if (!st.el) return;
+    st.el.style.transition = anim ? 'transform .2s ease' : 'none';
+    st.el.style.transform = z.s === 1 && !z.x && !z.y ? '' : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  },
+  down: (e, n) => {
     clearTimeout(st.holdT);
-    st.holdT = setTimeout(() => { st.held = true; stPause(true); }, 220);
-  });
-  stage.addEventListener('pointerup', e => {
+    if (n === 1) { st.held = false; st.holdT = setTimeout(() => { st.held = true; stPause(true); }, 220); }
+    else { st.held = true; stPause(true); }
+  },
+  up: (e, tap, z) => {
     clearTimeout(st.holdT);
+    if (z.s > 1) {
+      // ingrandita resta ferma finché non si tocca per tornare intera
+      if (tap) { stZ.reset(true); st.held = false; stPause(false); }
+      return;
+    }
     if (st.held) { st.held = false; return stPause(false); }
-    const r = stage.getBoundingClientRect();
+    if (!tap) return;
+    const r = $('#st-stage').getBoundingClientRect();
     stGo(e.clientX - r.left < r.width * 0.3 ? -1 : 1);
-  });
-  stage.addEventListener('pointercancel', () => { clearTimeout(st.holdT); if (st.held) stPause(false); st.held = false; });
-  stage.addEventListener('contextmenu', e => e.preventDefault());
-}
+  },
+  wheel: z => stPause(z.s > 1),
+});
+$('#st-stage').addEventListener('contextmenu', e => e.preventDefault());
 $('#st-close').onclick = closeStories;
 $('#st-input').addEventListener('focus', () => stPause(true));
 $('#st-input').addEventListener('blur', () => { if (!$('#st-input').value) stPause(false); });
