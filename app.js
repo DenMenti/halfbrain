@@ -131,6 +131,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <p>halfbrain è bloccata</p>
   <button class="lock-btn" id="lock-go">Sblocca con Face ID</button>
   <button class="lock-alt" id="lock-alt">Usa la password</button>
+  <button class="lock-alt" id="lock-back">Torna indietro</button>
   <form class="lock-pw" id="lock-pw" hidden>
     <input class="field" id="lock-input" type="password" placeholder="Password" autocomplete="current-password">
     <button class="lock-btn">Entra</button>
@@ -162,7 +163,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
-    <button id="b-lock">Blocco con Face ID</button>
+    <button id="b-lock">Doppio blocco con Face ID</button>
     <button id="b-refresh">Aggiorna</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
@@ -1315,12 +1316,12 @@ function voiceEl(m) {
 let voicePlaying = null;
 
 /* ---------- blocco con Face ID (passkey sul telefono, nessun dato sul server) ---------- */
-const lock = { ok: false, hiddenAt: 0 };
-const LOCK_AFTER = 30000;
+// doppio blocco: vale solo quando dalla schermata finta (OFF) si passa alla chat
+const lock = { ok: false, fromFake: false };
 function lockId() { try { return localStorage.getItem('hb-lock') || ''; } catch { return ''; } }
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
-function lockLabel() { $('#b-lock').textContent = lockId() ? 'Blocco con Face ID: attivo' : 'Blocco con Face ID'; }
+function lockLabel() { $('#b-lock').textContent = lockId() ? 'Doppio blocco Face ID: attivo' : 'Doppio blocco con Face ID'; }
 async function faceCheck() {
   const id = lockId();
   if (!id) return true;
@@ -1331,7 +1332,6 @@ async function faceCheck() {
   } });
   return !!cred;
 }
-function needLock() { return !!lockId() && !lock.ok; }
 function showLock() {
   $('#lock').hidden = false;
   $('#lock-pw').hidden = true;
@@ -1349,6 +1349,7 @@ async function tryUnlock() {
   }
 }
 $('#lock-go').onclick = tryUnlock;
+$('#lock-back').onclick = () => { $('#lock').hidden = true; showFake(); };
 $('#lock-alt').onclick = () => { $('#lock-pw').hidden = false; $('#lock-alt').hidden = true; setTimeout(() => $('#lock-input').focus(), 50); };
 $('#lock-pw').onsubmit = async e => {
   e.preventDefault();
@@ -1373,7 +1374,7 @@ $('#b-lock').onclick = async e => {
   e.stopPropagation();
   $('#menu').hidden = true;
   if (lockId()) {
-    if (!confirm('Togliere il blocco con Face ID da questo telefono?')) return;
+    if (!confirm('Togliere il doppio blocco con Face ID da questo telefono?')) return;
     try { if (!await faceCheck()) return; } catch { return note('Serve Face ID per toglierlo'); }
     try { localStorage.removeItem('hb-lock'); } catch { /* niente */ }
     lockLabel();
@@ -1393,7 +1394,7 @@ $('#b-lock').onclick = async e => {
     localStorage.setItem('hb-lock', b64u(cred.rawId));
     lock.ok = true;
     lockLabel();
-    note('Blocco attivo: servirà Face ID per entrare');
+    note('Doppio blocco attivo: da OFF servirà anche Face ID');
   } catch (err) { console.error(err); note(err?.name === 'NotAllowedError' ? 'Attivazione annullata' : 'Face ID non disponibile'); }
 };
 lockLabel();
@@ -1803,7 +1804,8 @@ function openChat() {
   state.disguised = false;
   state.unlocked = true;
   show('s-chat');
-  if (needLock()) showLock();
+  if (lock.fromFake && lockId()) showLock();
+  lock.fromFake = false;
   sendIcon();
   renderHeader();
   renderMessages(true);
@@ -2154,6 +2156,7 @@ $('#fk-ver').addEventListener('pointerdown', () => {
   clearTimeout(unlockTimer);
   unlockTimer = setTimeout(() => {
     navigator.vibrate?.(15);
+    lock.fromFake = true;
     if (state.brain?.half_b) openChat();
     else if (state.brain) { state.disguised = false; show('s-wait'); }
     else { state.disguised = false; show('s-intro'); }
@@ -3134,16 +3137,11 @@ document.addEventListener('visibilitychange', async () => {
   markVisible(document.visibilityState === 'visible');
   if (document.visibilityState !== 'visible') {
     state.unlocked = false;
-    lock.hiddenAt = Date.now();
     voicePlaying?.pause();
     if (rec.mr) recStop();
     if (state.brain?.half_b) sb.rpc('touch_seen', { p_brain: state.brain.id }).then(() => {});
   } else {
     ensureAuth().catch(console.error);
-    if (lockId() && lock.hiddenAt && Date.now() - lock.hiddenAt > LOCK_AFTER) {
-      lock.ok = false;
-      if ($('#s-chat').classList.contains('active') && state.myOn) showLock();
-    }
     touchSeen();
     if (state.brain?.half_b && !state.myOn) showFake();
     else if ($('#s-chat').classList.contains('active')) pickNames();
