@@ -419,3 +419,20 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
   animation:fkwave 2.4s ease-out infinite;opacity:0}
 .fk-ping::after{animation-delay:1.2s}
 @keyframes fkwave{0%{transform:scale(1);opacity:.8}100%{transform:scale(3.6);opacity:0}}
+
+/* ---------- popup: richiesta di rivedere un'istantanea ---------- */
+.askpop{position:fixed;inset:0;z-index:75;background:rgba(10,9,12,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  display:flex;align-items:center;justify-content:center;padding:24px;animation:fade .15s ease}
+.askpop[hidden]{display:none}
+.askpop-card{width:100%;max-width:320px;background:var(--panel);border:1px solid var(--on);border-radius:22px;padding:22px 20px 14px;
+  text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5);animation:popin .22s cubic-bezier(.2,.9,.3,1.3)}
+@keyframes popin{from{transform:scale(.88);opacity:0}}
+.askpop-card.shake{animation:popin .22s cubic-bezier(.2,.9,.3,1.3),shake .45s .22s ease}
+@keyframes shake{20%,60%{transform:translateX(-7px)}40%,80%{transform:translateX(7px)}}
+.askpop-ic{font-size:28px;color:var(--on);line-height:1;margin-bottom:10px}
+.askpop p{margin:0 0 6px;font-size:16.5px;line-height:1.35;color:var(--ink)}
+.askpop small{display:block;font-size:13px;color:var(--dim);margin-bottom:16px}
+.askpop-acts{display:flex;gap:10px}
+.askpop-acts button{flex:1;padding:12px 0;border-radius:14px;font-size:15px;border:1px solid var(--line);color:var(--ink)}
+.askpop-acts .ok{background:var(--on);border-color:var(--on);color:#111;font-weight:600}
+.askpop-later{margin-top:10px;font-size:13.5px;color:var(--dim);padding:6px 12px}
