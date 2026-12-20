@@ -291,12 +291,22 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .pick-title{font-size:12px;color:var(--dim);text-align:center;padding:2px 8px 10px}
 #pick .actions{border-top:1px solid var(--line)}
 .actions .dim{color:var(--dim)}
+.actions .go{color:var(--on);font-weight:600}
 .once-card{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:18px;border:1px solid var(--line);
   background:var(--panel);font-size:14px;color:var(--dim);text-align:left;max-width:260px}
 .once-card .ic{font-size:18px;line-height:1}
 .once-card.live{color:var(--ink);border-color:var(--on);background:rgba(233,103,95,.1)}
 .once-card.live .ic{color:var(--on)}
-.once-card:disabled{cursor:default}
+.once-card{cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none}
+.once-card.off{cursor:default}
+.once-card.ask{color:var(--ink)}
+.once-card.ask .tx{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.once-card.asking{color:var(--ink);border-color:var(--on)}
+.once-card.asking .ic{color:var(--on)}
+.once-acts{display:flex;gap:8px;margin-top:2px}
+.once-acts[hidden]{display:none}
+.once-acts button{padding:7px 16px;border-radius:14px;font-size:13.5px;border:1px solid var(--line);color:var(--ink)}
+.once-acts .ok{background:var(--on);border-color:var(--on);color:#111;font-weight:600}
 .mine .once-card{align-self:flex-end}
 .viewer.once .viewer-bar::before{content:"Istantanea \00B7  si chiude e sparisce";flex:1;align-self:center;font-size:13px;color:var(--dim)}
 .quote.st{border-left-color:var(--on)}
