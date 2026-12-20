@@ -285,3 +285,69 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 #s-archive.selecting #arc-list .msg.sel .bubble,#s-archive.selecting #arc-list .msg.sel .shot,#s-archive.selecting #arc-list .msg.sel .file{
   box-shadow:0 0 0 2px var(--on);opacity:.85}
 #s-archive.selecting #arc-list .msg.sel .meta::before{content:"\2713  ";color:var(--on);font-weight:700}
+
+/* ---------- istantanee ---------- */
+.icon.once{color:var(--ink)}
+.pick-title{font-size:12px;color:var(--dim);text-align:center;padding:2px 8px 10px}
+#pick .actions{border-top:1px solid var(--line)}
+.actions .dim{color:var(--dim)}
+.once-card{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:18px;border:1px solid var(--line);
+  background:var(--panel);font-size:14px;color:var(--dim);text-align:left;max-width:260px}
+.once-card .ic{font-size:18px;line-height:1}
+.once-card.live{color:var(--ink);border-color:var(--on);background:rgba(233,103,95,.1)}
+.once-card.live .ic{color:var(--on)}
+.once-card:disabled{cursor:default}
+.mine .once-card{align-self:flex-end}
+.viewer.once .viewer-bar::before{content:"Istantanea \00B7  si chiude e sparisce";flex:1;align-self:center;font-size:13px;color:var(--dim)}
+.quote.st{border-left-color:var(--on)}
+
+/* ---------- storie: anello sul logo ---------- */
+#b-menu{border-radius:50%;padding:2px;transition:box-shadow .3s}
+#b-menu.ring{box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--off)}
+#b-menu.ring.unseen{box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--on)}
+
+/* ---------- storie: a tutto schermo ---------- */
+.story{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;
+  padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);animation:fade .15s ease;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.story[hidden]{display:none}
+.st-bars{position:relative;z-index:2;display:flex;gap:3px;padding:8px 8px 0}
+.st-bars i{flex:1;height:2.5px;border-radius:2px;background:rgba(255,255,255,.3);overflow:hidden}
+.st-bars b{display:block;height:100%;width:0;background:#fff}
+.st-top{position:relative;z-index:2;display:flex;align-items:center;gap:8px;padding:10px 10px 6px}
+.st-who{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+.st-who b{font-size:14px;font-weight:600}
+.st-who span{font-size:12px;opacity:.75}
+.st-top button{color:#fff;font-size:13px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.28);text-shadow:none}
+.st-top .danger{color:#fff;background:rgba(233,103,95,.85)}
+.story:not(.mine) #st-del{display:none}
+.story.mine .st-reply{display:none}
+.st-stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;touch-action:none}
+.st-stage img,.st-stage video{max-width:100%;max-height:100%;object-fit:contain;pointer-events:none}
+.st-text{max-width:86%;color:#fff;font-size:clamp(22px,6.5vw,34px);font-weight:700;line-height:1.25;text-align:center;
+  white-space:pre-wrap;word-break:break-word;text-shadow:0 1px 8px rgba(0,0,0,.18);pointer-events:none}
+.st-cap{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 74px);z-index:2;padding:10px 18px;color:#fff;
+  font-size:16px;text-align:center;background:linear-gradient(transparent,rgba(0,0,0,.45));pointer-events:none;white-space:pre-wrap}
+.st-seen{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 22px);z-index:2;text-align:center;
+  color:#fff;font-size:13px;opacity:.85;pointer-events:none}
+.st-reply{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:2;display:flex;gap:8px}
+.st-reply input{flex:1;min-width:0;height:44px;border-radius:22px;border:1px solid rgba(255,255,255,.55);background:rgba(0,0,0,.25);
+  color:#fff;padding:0 16px;font:inherit;font-size:16px;outline:none}
+.st-reply input::placeholder{color:rgba(255,255,255,.75)}
+.st-reply button{width:44px;height:44px;border-radius:50%;background:var(--on);color:#111;font-size:19px;flex:none}
+
+/* ---------- storie: composizione ---------- */
+.st-new{transition:background .25s}
+.st-new .st-top{justify-content:space-between}
+.st-new .post{background:#fff;color:#111;font-weight:600}
+.st-new .post:disabled{opacity:.6}
+.st-colors{display:flex;gap:9px}
+.st-colors button{width:24px;height:24px;padding:0;border-radius:50%;border:2px solid rgba(255,255,255,.55);background-clip:padding-box}
+.st-colors button.on{border-color:#fff;transform:scale(1.15)}
+#stn-stage{pointer-events:none}
+#stn-text{position:relative;z-index:2;margin:auto 8%;background:none;border:0;outline:none;resize:none;color:#fff;
+  font:inherit;font-size:clamp(22px,6.5vw,34px);font-weight:700;line-height:1.25;text-align:center;height:40vh;
+  text-shadow:0 1px 8px rgba(0,0,0,.18)}
+#stn-text::placeholder{color:rgba(255,255,255,.6)}
+.st-new.media #stn-text{margin:auto 0 calc(env(safe-area-inset-bottom) + 18px);height:auto;min-height:48px;max-height:22vh;
+  font-size:17px;font-weight:500;padding:12px 18px;background:linear-gradient(transparent,rgba(0,0,0,.5))}
