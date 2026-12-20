@@ -114,7 +114,9 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="st-music" id="st-music" hidden></div>
   <div class="st-cap" id="st-cap" hidden></div>
   <div class="st-seen" id="st-seen" hidden></div>
-  <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button aria-label="Invia">↑</button></form>
+  <div class="st-reacts" id="st-reacts" hidden></div>
+  <div class="st-toast" id="st-toast" hidden></div>
+  <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button type="button" id="st-heart" class="heart" aria-label="Mi piace">♥</button><button id="st-send" aria-label="Invia" hidden>↑</button></form>
 </div>
 
 <div class="story st-new" id="st-new" hidden>
@@ -605,6 +607,7 @@ function onMsg(p) {
   if (fake.running) setTimeout(() => fkPeer(false), ri(1500, 4000));
   renderMessages();
   markRead();
+  if (st.list && p.new.story_id) stInfo();
 }
 const trackMe = () => state.channel?.track({ side: state.side, at: Date.now() });
 
@@ -933,8 +936,10 @@ function updateQuote(el, m) {
     q.classList.remove('gone');
     q.classList.add('st');
     q.innerHTML = '<b></b><span></span>';
-    q.firstChild.textContent = 'Storia di ' + (isMine(m) ? state.names.other : state.names.me);
+    const whose = isMine(m) ? state.names.other : state.names.me;
+    q.firstChild.textContent = (m.story_react ? 'Reazione alla storia di ' : 'Storia di ') + whose;
     q.lastChild.textContent = m.story_quote;
+    el.classList.toggle('st-react', !!m.story_react);
     return;
   }
   if (!m.reply_to && !el.dataset.replyTo) { q.hidden = true; return; }
@@ -3681,6 +3686,9 @@ function closeStories() {
   stMusicShow(null);
   $('#story').hidden = true;
   $('#st-input').value = '';
+  stReplyUi();
+  $('#st-reacts').hidden = true;
+  $('#st-toast').hidden = true;
   st.list = null; st.el = null;
   renderStoryRing();
 }
@@ -3743,7 +3751,13 @@ function stInfo() {
   $('#st-when').textContent = ago < 60 ? `${ago} min fa` : `${Math.round(ago / 60)} h fa`;
   const seen = $('#st-seen');
   seen.hidden = !st.mine;
-  if (st.mine) seen.textContent = cur.seen_at ? `Vista alle ${fmtTime(cur.seen_at)}` : 'Non ancora vista';
+  if (st.mine) {
+    const got = [...state.messages.values()].filter(m => m.story_id === cur.id && !isMine(m));
+    const reacts = got.filter(m => m.story_react).map(m => m.body).join(' ');
+    const replies = got.filter(m => !m.story_react).length;
+    seen.textContent = [cur.seen_at ? `Vista alle ${fmtTime(cur.seen_at)}` : 'Non ancora vista',
+      reacts, replies ? (replies === 1 ? '1 risposta' : `${replies} risposte`) : ''].filter(Boolean).join(' · ');
+  }
 }
 function stTick() {
   st.raf = requestAnimationFrame(() => {
@@ -3806,28 +3820,83 @@ const stZ = gestures($('#st-stage'), {
 });
 $('#st-stage').addEventListener('contextmenu', e => e.preventDefault());
 $('#st-close').onclick = closeStories;
-$('#st-input').addEventListener('focus', () => stPause(true));
-$('#st-input').addEventListener('blur', () => { if (!$('#st-input').value) stPause(false); });
+// sotto la storia: cuore e reazioni veloci, oppure si scrive una risposta.
+// Quello che parte si vede subito sopra la storia, così si sa che è arrivato.
+const ST_REACTS = ['❤️', '😂', '😍', '😮', '😢', '🔥', '👏', '🍸'];
+$('#st-reacts').replaceChildren(...ST_REACTS.map(e => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  // pointerdown: la tastiera non si chiude prima del tocco
+  b.addEventListener('pointerdown', ev => { ev.preventDefault(); stReact(e); });
+  return b;
+}));
+function stToast(text, bad) {
+  const t = $('#st-toast');
+  t.textContent = text;
+  t.classList.toggle('bad', !!bad);
+  t.hidden = false;
+  t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
+  clearTimeout(t._h);
+  t._h = setTimeout(() => { t.hidden = true; }, bad ? 3500 : 1800);
+}
+function stBurst(e) {
+  const b = document.createElement('div');
+  b.className = 'st-burst';
+  b.textContent = e;
+  $('#story').append(b);
+  setTimeout(() => b.remove(), 1300);
+}
+const stWhat = s => s.kind === 'text' && !s.body ? (s.music ? '♪ ' + (s.music_title || 'Spotify') : 'storia')
+  : s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
+  : s.kind === 'video' ? 'video' : 'foto';
+async function stSend(s, body, react) {
+  await ensureAuth();
+  const { data, error } = await sb.from('messages')
+    .insert({ brain_id: state.brain.id, body, story_quote: stWhat(s), story_id: s.id, story_react: !!react }).select().single();
+  if (error) throw error;
+  state.messages.set(data.id, data);
+  archive(data);
+  renderMessages(true);
+  return data;
+}
+async function stReact(e) {
+  const s = st.list?.[st.i];
+  if (!s || st.mine) return;
+  navigator.vibrate?.(12);
+  stBurst(e);
+  try { await stSend(s, e, true); stToast(`Reazione ${e} inviata`); }
+  catch (err) { console.error(err); stToast('Reazione non inviata: ' + errIt(err), true); }
+}
+function stReplyUi() {
+  const has = !!$('#st-input').value.trim();
+  $('#st-send').hidden = !has;
+  $('#st-heart').hidden = has;
+}
+$('#st-input').addEventListener('input', stReplyUi);
+$('#st-input').addEventListener('focus', () => { stPause(true); $('#st-reacts').hidden = false; });
+$('#st-input').addEventListener('blur', () => {
+  setTimeout(() => { if (document.activeElement !== $('#st-input')) $('#st-reacts').hidden = true; }, 150);
+  if (!$('#st-input').value) stPause(false);
+});
+$('#st-heart').addEventListener('pointerdown', e => { e.preventDefault(); stReact('❤️'); });
 $('#st-reply').onsubmit = async e => {
   e.preventDefault();
   const s = st.list?.[st.i];
-  const text = $('#st-input').value.trim();
-  if (!s || !text) return;
-  const what = s.kind === 'text' && !s.body ? (s.music ? '♪ ' + (s.music_title || 'Spotify') : 'storia')
-    : s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
-    : s.kind === 'video' ? 'video' : 'foto';
+  const input = $('#st-input'), btn = $('#st-send');
+  const text = input.value.trim();
+  if (!s || !text || btn.disabled) return;
+  btn.disabled = true; btn.textContent = '…';
   try {
-    await ensureAuth();
-    const { data, error } = await sb.from('messages')
-      .insert({ brain_id: state.brain.id, body: text, story_quote: what }).select().single();
-    if (error) throw error;
-    state.messages.set(data.id, data);
-    archive(data);
-    renderMessages(true);
-    $('#st-input').value = '';
-    $('#st-input').blur();
-    note('Risposta inviata');
-  } catch (err) { console.error(err); note('Invio non riuscito: ' + errIt(err)); }
+    await stSend(s, text, false);
+    input.value = '';
+    stReplyUi();
+    input.blur();
+    stToast('Risposta inviata ✓');
+  } catch (err) {
+    console.error(err);
+    stToast('Non inviata: ' + errIt(err) + ' · riprova', true);
+  } finally { btn.disabled = false; btn.textContent = '↑'; }
 };
 $('#st-save').onclick = async () => {
   const s = st.list?.[st.i];
