@@ -201,12 +201,14 @@ document.body.insertAdjacentHTML('afterbegin', `
       <span><i class="dot" id="other-dot"></i><span id="other-online">offline</span></span>
     </div>
   </header>
+  <div class="nudge-pop" id="nudge-pop" hidden><div class="np-dots"><i></i><i></i></div><b>Ti sto pensando</b><span id="np-who"></span></div>
   <div class="menu" id="menu" hidden>
     <button id="b-nudge">Ti penso</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
     <button id="b-lock">Face ID: off</button>
+    <button id="b-push">Notifiche</button>
     <button id="b-refresh">Aggiorna</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
@@ -746,6 +748,40 @@ function markVisible(v) {
 }
 setInterval(() => { if (document.visibilityState === 'visible') markVisible(true); }, 30_000);
 
+// stato delle notifiche su questo telefono, visibile nel menu
+async function pushState() {
+  if (!pushSupported) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission !== 'granted') return 'default';
+  try {
+    const reg = swReg || await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return 'nosub';
+    const { data: ok } = await sb.rpc('push_sub_ok', { p_endpoint: sub.endpoint });
+    return ok === false ? 'nosub' : 'ok';
+  } catch { return 'nosub'; }
+}
+async function pushLabel() {
+  const st = await pushState();
+  $('#b-push').textContent = { ok: 'Notifiche: attive', denied: 'Notifiche: bloccate', unsupported: 'Notifiche: non disponibili' }[st] || 'Notifiche: da attivare';
+  $('#b-push').classList.toggle('warn', st !== 'ok');
+}
+$('#b-menu').addEventListener('click', () => { pushLabel(); });
+$('#b-push').onclick = async () => {
+  $('#menu').hidden = true;
+  const android = /android/i.test(navigator.userAgent);
+  let r;
+  try { r = await ensurePush(true, true); }
+  catch (e) { console.error(e); return pickMenu('Notifiche non attivate · ' + errIt(e), [['Riprova', () => $('#b-push').click()], ['Chiudi', null, 'dim']]); }
+  if (r === 'granted') { note('Notifiche attive su questo telefono ✓'); return pushLabel(); }
+  const how = r === 'denied'
+    ? (android ? 'Sono bloccate: tieni premuta l\'icona di halfbrain › Info app › Notifiche › consenti. Se l\'hai aperta da Chrome: ⋮ › Impostazioni › Impostazioni sito › Notifiche.'
+               : 'Sono bloccate: Impostazioni dell\'iPhone › Notifiche › halfbrain › Consenti notifiche.')
+    : r === 'unsupported' ? 'Su iPhone arrivano solo se apri halfbrain dall\'icona sulla schermata Home.'
+    : 'La richiesta è stata chiusa senza scegliere: tocca di nuovo e scegli Consenti.';
+  pickMenu(how, [['Riprova', () => $('#b-push').click()], ['Chiudi', null, 'dim']]);
+};
+
 function pushHint(result) {
   if (result === 'unsupported') note('Notifiche: su iPhone apri halfbrain dalla schermata Home');
   else if (result === 'denied') note('Notifiche bloccate: riattivale dalle impostazioni del telefono');
@@ -1243,9 +1279,45 @@ function feelNudge() {
     fkPing();
     return;
   }
+  // l'iPhone non lascia vibrare le pagine web: lì si vede (e si sente) bene invece
   navigator.vibrate?.([60, 90, 60, 90, 60]);
   logoBeat();
-  note(`${state.names.other || "L'altra metà"}: ti penso`);
+  nudgePop();
+  heartSound();
+}
+function nudgePop() {
+  const p = $('#nudge-pop');
+  $('#np-who').textContent = state.names.other || "L'altra metà";
+  p.hidden = false;
+  p.classList.remove('go'); void p.offsetWidth; p.classList.add('go');
+  clearTimeout(p._h);
+  p._h = setTimeout(() => { p.hidden = true; }, 3200);
+}
+$('#nudge-pop').addEventListener('pointerdown', () => { $('#nudge-pop').hidden = true; });
+// un piccolo battito sonoro; l'audio si sblocca al primo tocco (regola dei browser) e
+// non interrompe la musica che sta già suonando; col telefono in silenzioso non si sente
+let actx = null;
+document.addEventListener('pointerdown', () => {
+  try {
+    if (navigator.audioSession && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
+    actx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+  } catch { /* niente audio */ }
+}, { capture: true, passive: true });
+function heartSound() {
+  if (!actx || actx.state !== 'running') return;
+  const t0 = actx.currentTime + 0.02;
+  [[0, 0.55, 200], [0.24, 0.38, 170]].forEach(([d, v, f]) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, t0 + d);
+    o.frequency.exponentialRampToValueAtTime(f * 0.55, t0 + d + 0.16);
+    g.gain.setValueAtTime(0.0001, t0 + d);
+    g.gain.exponentialRampToValueAtTime(v, t0 + d + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.2);
+    o.connect(g).connect(actx.destination);
+    o.start(t0 + d); o.stop(t0 + d + 0.24);
+  });
 }
 function updateNudge(el, m) {
   const t = el.querySelector('.nudge-line');
