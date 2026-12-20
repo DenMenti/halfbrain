@@ -123,6 +123,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
   <button id="stn-mus" class="st-musadd">♪ Aggiungi musica</button>
   <div class="st-stage" id="stn-stage"></div>
+  <div class="st-hint" id="stn-hint" hidden>Due dita per ingrandire · un dito per spostare</div>
   <div class="st-mchip" id="stn-mchip" hidden><img alt=""><span></span><button aria-label="Togli la musica">✕</button></div>
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
 </div>
@@ -1506,6 +1507,11 @@ function gestures(stage, o) {
   };
   const draw = anim => { o.clamp?.(z); o.apply(z, anim); };
   const one = () => { const p = [...pts.values()][0]; g = { px: p.x, py: p.y, x: z.x, y: z.y }; };
+  // su iPhone il sistema prova a fare da sé zoom e scorrimento: qui li gestiamo noi
+  stage.style.touchAction = 'none';
+  stage.addEventListener('touchmove', e => { if (on()) e.preventDefault(); }, { passive: false });
+  stage.addEventListener('gesturestart', e => { if (on()) e.preventDefault(); });
+  stage.addEventListener('gesturechange', e => { if (on()) e.preventDefault(); });
   stage.addEventListener('pointerdown', e => {
     if (!on()) return;
     try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -3242,6 +3248,7 @@ const stnG = gestures($('#stn-stage'), {
     stn.img.style.transition = anim ? 'transform .2s ease' : 'none';
     stn.img.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
   },
+  down: () => { $('#stn-hint').hidden = true; },
   up: (e, tap) => { if (tap) $('#stn-text').focus(); },
 });
 // disegna la storia come appare: foto sfocata a riempire, sopra la foto inquadrata
@@ -3303,6 +3310,9 @@ function stNew(file) {
   }
   $('#st-new').classList.toggle('media', !!file);
   $('#st-new').classList.toggle('photo', !!file && !vid);
+  // la foto riceve le dita anche se il foglio di stile non è ancora quello nuovo
+  stage.style.pointerEvents = file && !vid ? 'auto' : '';
+  $('#stn-hint').hidden = !(file && !vid);
   $('#stn-colors').hidden = !!file;
   const t = $('#stn-text');
   t.value = '';
