@@ -126,6 +126,18 @@ document.body.insertAdjacentHTML('afterbegin', `
 <input type="file" id="st-file" accept="image/*,video/*" hidden>
 <input type="file" id="st-cam" accept="image/*,video/*" capture="environment" hidden>
 
+<div class="lock" id="lock" hidden>
+  <svg class="logo whole" width="64" height="64" viewBox="0 0 100 100">${HALVES(true, true)}</svg>
+  <p>halfbrain è bloccata</p>
+  <button class="lock-btn" id="lock-go">Sblocca con Face ID</button>
+  <button class="lock-alt" id="lock-alt">Usa la password</button>
+  <form class="lock-pw" id="lock-pw" hidden>
+    <input class="field" id="lock-input" type="password" placeholder="Password" autocomplete="current-password">
+    <button class="lock-btn">Entra</button>
+  </form>
+  <div class="lock-err" id="lock-err"></div>
+</div>
+
 <section class="screen" id="s-chat">
   <header>
     <div class="left">
@@ -146,9 +158,11 @@ document.body.insertAdjacentHTML('afterbegin', `
     </div>
   </header>
   <div class="menu" id="menu" hidden>
+    <button id="b-nudge">Manda un pensiero</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
+    <button id="b-lock">Blocco con Face ID</button>
     <button id="b-refresh">Aggiorna</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
@@ -207,6 +221,12 @@ document.body.insertAdjacentHTML('afterbegin', `
       <input type="file" id="once-lib" accept="image/*,video/*" hidden>
       <textarea id="input" rows="1" placeholder="Scrivi…" enterkeyhint="enter"></textarea>
       <button class="icon send" id="b-send" aria-label="Invia">↑</button>
+    </div>
+    <div class="rec" id="rec" hidden>
+      <button class="icon" id="rec-cancel" aria-label="Annulla vocale">✕</button>
+      <div class="rec-body"><i class="rec-dot"></i><span id="rec-time">0:00</span><span class="rec-wave" id="rec-wave"></span></div>
+      <button class="rec-once" id="rec-once" aria-label="Si ascolta una volta">1×</button>
+      <button class="icon send" id="rec-send" aria-label="Invia vocale">↑</button>
     </div>
   </footer>
 </section>`);
@@ -522,6 +542,7 @@ function subscribe() {
 
 function onMsg(p) {
   if (isCleared(p.new)) return;
+  if (p.eventType === 'INSERT' && p.new.nudge && !isMine(p.new) && !state.messages.has(p.new.id)) feelNudge();
   if (p.eventType === 'INSERT' && !isMine(p.new) && state.otherTyping) setTyping(false);
   state.messages.set(p.new.id, p.new);
   archive(p.new);
@@ -771,12 +792,21 @@ function buildMsg(m) {
     img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
     el.append(img);
   }
+  if (m.nudge) {
+    el.className = 'msg nudge ' + (isMine(m) ? 'mine' : 'theirs');
+    const t = document.createElement('div');
+    t.className = 'nudge-line';
+    el.append(t);
+    return el;
+  }
   if (m.once) {
     const b = document.createElement('button');
     b.className = 'once-card';
     b.innerHTML = '<span class="ic"></span><span class="tx"></span>';
     b.onclick = () => { const cur = state.messages.get(m.id); if (cur) openOnce(cur); };
     el.append(b);
+  } else if (m.file_path && (m.file_type || '').startsWith('audio/')) {
+    el.append(voiceEl(m));
   } else if (m.file_path) {
     if ((m.file_type || '').startsWith('image/')) {
       const img = document.createElement('img');
@@ -819,6 +849,8 @@ function buildMsg(m) {
 function snippet(m) {
   if (!m || isExpired(m)) return null;
   if (m.once) return 'Istantanea';
+  if (m.nudge) return 'Pensiero';
+  if ((m.file_type || '').startsWith('audio/')) return 'Vocale';
   if (m.body) return m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body;
   if (m.gif_url) return 'GIF';
   if (m.file_path) return (m.file_type || '').startsWith('image/') ? 'Foto' : (m.file_name || 'File');
@@ -850,6 +882,7 @@ function updateQuote(el, m) {
 
 function updateReacts(el, m) {
   const box = el.querySelector('.reacts');
+  if (!box) return;
   const per = state.reactions.get(m.id);
   const list = per ? [...per.entries()] : [];
   box.hidden = !list.length;
@@ -871,6 +904,7 @@ function jumpTo(id) {
 }
 
 function updateMeta(el, m) {
+  if (m.nudge) return updateNudge(el, m);
   updateQuote(el, m);
   if (m.once) updateOnce(el, m);
   updateReacts(el, m);
@@ -895,6 +929,7 @@ function updateMeta(el, m) {
 
 async function markRead() {
   if (document.visibilityState !== 'visible' || !$('#s-chat').classList.contains('active')) return;
+  if (!$('#lock').hidden) return;
   const ids = [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !(m.once && !m.opened_at)).map(m => m.id);
   if (!ids.length) return;
   const { data, error } = await sb.rpc('mark_read', { ids });
@@ -911,6 +946,7 @@ function autoGrow() {
 }
 input.addEventListener('input', () => {
   autoGrow();
+  sendIcon();
   if (state.editing) return;
   if (input.value.trim()) sendTyping(); else stopTyping();
 });
@@ -964,8 +1000,9 @@ $('#file').onchange = () => {
   state.pendingOnce = false;
   $('#chip-name').textContent = `${f.name} · ${fmtSize(f.size)}`;
   $('#chip').hidden = false;
+  sendIcon();
 };
-$('#b-unattach').onclick = () => { state.pendingFile = null; state.pendingOnce = false; $('#chip').hidden = true; };
+$('#b-unattach').onclick = () => { state.pendingFile = null; state.pendingOnce = false; $('#chip').hidden = true; sendIcon(); };
 function note(text) {
   $('#chip-name').textContent = text;
   $('#chip').hidden = false;
@@ -974,7 +1011,10 @@ function note(text) {
 
 // il pulsante di invio non deve chiudere la tastiera
 $('#b-send').addEventListener('pointerdown', e => e.preventDefault());
-$('#b-send').onclick = () => send();
+$('#b-send').onclick = () => {
+  if (micMode()) return recStart();
+  send();
+};
 
 async function send(extra = {}) {
   if (state.editing && !extra.gif_url) return saveEdit();
@@ -994,7 +1034,7 @@ async function send(extra = {}) {
       const { error } = await sb.storage.from('files')
         .upload(path, file, { contentType: file.type || 'application/octet-stream' });
       if (error) throw error;
-      fields = { file_path: path, file_name: file.name, file_type: file.type || null, file_size: file.size };
+      fields = { ...fields, file_path: path, file_name: file.name, file_type: file.type || null, file_size: file.size };
       if (state.pendingOnce) fields.once = true;
     }
     if (state.replyTo && state.messages.has(state.replyTo)) fields.reply_to = state.replyTo;
@@ -1025,6 +1065,8 @@ async function send(extra = {}) {
     state.sending = false;
     $('#b-send').disabled = false;
     $('#b-send').textContent = '↑';
+    $('#b-send').dataset.mic = '';
+    sendIcon();
   }
 }
 
@@ -1080,6 +1122,282 @@ function closeViewer() {
 $('#b-view-close').onclick = closeViewer;
 $('#b-view-save').onclick = () => { if (viewSave) viewSave(); };
 
+/* ---------- "Ti penso": un pensiero senza parole ---------- */
+let lastNudge = 0;
+async function sendNudge() {
+  $('#menu').hidden = true;
+  if (!state.brain?.half_b) return;
+  if (Date.now() - lastNudge < 8000) return note('Pensiero già mandato');
+  lastNudge = Date.now();
+  navigator.vibrate?.([30, 60, 30]);
+  logoBeat();
+  try {
+    await ensureAuth();
+    const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, nudge: true }).select().single();
+    if (error) throw error;
+    state.messages.set(data.id, data);
+    renderMessages(true);
+  } catch (e) { lastNudge = 0; console.error(e); note('Pensiero non mandato: ' + errIt(e)); }
+}
+function logoBeat() {
+  const b = $('#b-menu');
+  b.classList.remove('beat'); void b.offsetWidth; b.classList.add('beat');
+  setTimeout(() => b.classList.remove('beat'), 1800);
+}
+function feelNudge() {
+  if (state.disguised) return;   // su OFF niente di visibile: resta solo la notifica finta
+  navigator.vibrate?.([60, 90, 60, 90, 60]);
+  logoBeat();
+  note(`${state.names.other || "L'altra metà"} ti sta pensando`);
+}
+function updateNudge(el, m) {
+  const t = el.querySelector('.nudge-line');
+  const who = state.names.other || "L'altra metà";
+  t.textContent = isMine(m) ? `Hai mandato un pensiero · ${fmtTime(m.created_at)}`
+    : `${who} ti ha pensato · ${fmtTime(m.created_at)}`;
+  if (m.read_at) {
+    const left = TTL_MS - (Date.now() - Date.parse(m.read_at));
+    el.style.opacity = (0.35 + 0.65 * Math.max(0, left / TTL_MS)).toFixed(2);
+  } else el.style.opacity = 1;
+}
+$('#b-nudge').onclick = e => { e.stopPropagation(); sendNudge(); };
+// due tocchi sul nome dell'altra metà: parte un pensiero
+{
+  let t0 = 0;
+  $('#s-chat .other').addEventListener('click', () => {
+    const now = Date.now();
+    if (now - t0 < 350) { t0 = 0; sendNudge(); } else t0 = now;
+  });
+}
+
+/* ---------- vocali ---------- */
+const rec = { mr: null, chunks: [], t0: 0, timer: 0, levels: [], an: null, ctx: null, stream: null, once: false, mime: '' };
+const REC_MAX = 180;
+const micMode = () => !state.editing && !input.value.trim() && !state.pendingFile && !!window.MediaRecorder;
+const MIC = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+function sendIcon() {
+  const b = $('#b-send');
+  if (state.sending) return;
+  const mic = state.editing ? 'edit' : String(micMode());
+  if (b.dataset.mic === mic) return;
+  b.dataset.mic = mic;
+  b.innerHTML = mic === 'edit' ? '✓' : mic === 'true' ? MIC : '↑';
+  b.setAttribute('aria-label', mic === 'true' ? 'Registra un vocale' : 'Invia');
+}
+async function recStart() {
+  if (rec.mr) return;
+  try {
+    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e) { console.error(e); return note('Microfono non disponibile: controlla il permesso'); }
+  rec.mime = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
+    .find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+  rec.mr = new MediaRecorder(rec.stream, rec.mime ? { mimeType: rec.mime } : undefined);
+  rec.chunks = []; rec.levels = []; rec.once = false;
+  rec.mr.ondataavailable = e => { if (e.data?.size) rec.chunks.push(e.data); };
+  try {
+    rec.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = rec.ctx.createMediaStreamSource(rec.stream);
+    rec.an = rec.ctx.createAnalyser(); rec.an.fftSize = 512;
+    src.connect(rec.an);
+  } catch { rec.an = null; }
+  rec.mr.start(250);
+  rec.t0 = Date.now();
+  $('#rec-once').classList.remove('on');
+  $('#rec-wave').replaceChildren();
+  $('#rec').hidden = false;
+  $('footer .row').hidden = true;
+  navigator.vibrate?.(15);
+  const buf = new Uint8Array(512);
+  rec.timer = setInterval(() => {
+    const s = Math.floor((Date.now() - rec.t0) / 1000);
+    $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    let lv = 0.15;
+    if (rec.an) {
+      rec.an.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += ((v - 128) / 128) ** 2;
+      lv = Math.min(1, Math.sqrt(Math.sqrt(sum / buf.length)) * 1.6);
+    }
+    rec.levels.push(lv);
+    const w = $('#rec-wave');
+    const i = document.createElement('i'); i.style.height = Math.max(3, lv * 22) + 'px';
+    w.append(i);
+    while (w.children.length > 48) w.firstChild.remove();
+    if (s >= REC_MAX) recSend();
+  }, 100);
+}
+function recStop() {
+  return new Promise(res => {
+    clearInterval(rec.timer);
+    const mr = rec.mr;
+    if (!mr) return res(null);
+    mr.onstop = () => {
+      const type = (mr.mimeType || rec.mime || 'audio/mp4').split(';')[0];
+      res(new Blob(rec.chunks, { type }));
+    };
+    try { mr.stop(); } catch { res(null); }
+    rec.stream?.getTracks().forEach(t => t.stop());
+    rec.ctx?.close().catch(() => {});
+    rec.mr = null; rec.stream = null; rec.ctx = null; rec.an = null;
+    $('#rec').hidden = true;
+    $('footer .row').hidden = false;
+  });
+}
+function waveString(levels, secs) {
+  const n = 40, out = [];
+  for (let k = 0; k < n; k++) {
+    const a = Math.floor(k * levels.length / n), b = Math.max(a + 1, Math.floor((k + 1) * levels.length / n));
+    const seg = levels.slice(a, b);
+    const v = seg.length ? Math.max(...seg) : 0;
+    out.push(Math.min(9, Math.round(v * 9)));
+  }
+  return `${Math.max(1, Math.round(secs))}|${out.join('')}`;
+}
+$('#rec-cancel').onclick = async () => { await recStop(); navigator.vibrate?.(10); };
+$('#rec-once').onclick = () => { rec.once = !rec.once; $('#rec-once').classList.toggle('on', rec.once); };
+$('#rec-send').onclick = () => recSend();
+async function recSend() {
+  if (!rec.mr) return;
+  const secs = (Date.now() - rec.t0) / 1000;
+  const levels = rec.levels.slice(), once = rec.once;
+  const blob = await recStop();
+  if (!blob || secs < 0.8) return note('Vocale troppo corto');
+  const ext = /webm/.test(blob.type) ? 'webm' : 'm4a';
+  const file = new File([blob], `vocale.${ext}`, { type: blob.type });
+  state.pendingFile = file;
+  state.pendingOnce = once;
+  await send({ wave: waveString(levels, secs) });
+}
+function voiceEl(m) {
+  const box = document.createElement('div');
+  box.className = 'voice';
+  const [d, digits] = (m.wave || '').split('|');
+  const secs = +d || 0;
+  box.innerHTML = '<button class="vplay" aria-label="Ascolta">▶</button><span class="vbars"></span><span class="vtime"></span>';
+  const bars = box.querySelector('.vbars');
+  const lv = (digits || '3'.repeat(40)).split('').map(Number);
+  bars.append(...lv.map(v => { const i = document.createElement('i'); i.style.height = (4 + v * 2.4) + 'px'; return i; }));
+  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  box.querySelector('.vtime').textContent = secs ? fmt(secs) : '';
+  let audio = null;
+  const paint = () => {
+    const k = audio && audio.duration ? audio.currentTime / audio.duration : 0;
+    [...bars.children].forEach((b, i) => b.classList.toggle('on', i / bars.children.length < k));
+    if (audio) box.querySelector('.vtime').textContent = fmt(audio.paused && !audio.currentTime ? (audio.duration || secs) : audio.currentTime);
+  };
+  box.querySelector('.vplay').onclick = async e => {
+    e.stopPropagation();
+    if (!audio) {
+      const u = await signedUrl(m.file_path);
+      if (!u) return note('Vocale non più disponibile');
+      audio = new Audio(u);
+      audio.ontimeupdate = paint;
+      audio.onplay = () => { box.querySelector('.vplay').textContent = '❚❚'; };
+      audio.onpause = () => { box.querySelector('.vplay').textContent = '▶'; };
+      audio.onended = () => { audio.currentTime = 0; paint(); };
+    }
+    if (audio.paused) {
+      document.querySelectorAll('audio').forEach(a => a.pause());
+      voicePlaying?.pause();
+      voicePlaying = audio;
+      audio.play().catch(err => { console.error(err); note('Questo vocale non si riesce a riprodurre qui'); });
+    } else audio.pause();
+  };
+  // tocco sull'onda: salta a quel punto
+  bars.onclick = e => {
+    e.stopPropagation();
+    if (!audio?.duration) return;
+    const r = bars.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
+    paint();
+  };
+  return box;
+}
+let voicePlaying = null;
+
+/* ---------- blocco con Face ID (passkey sul telefono, nessun dato sul server) ---------- */
+const lock = { ok: false, hiddenAt: 0 };
+const LOCK_AFTER = 30000;
+function lockId() { try { return localStorage.getItem('hb-lock') || ''; } catch { return ''; } }
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+function lockLabel() { $('#b-lock').textContent = lockId() ? 'Blocco con Face ID: attivo' : 'Blocco con Face ID'; }
+async function faceCheck() {
+  const id = lockId();
+  if (!id) return true;
+  const cred = await navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials: [{ type: 'public-key', id: unb64u(id) }],
+    userVerification: 'required', timeout: 60000,
+  } });
+  return !!cred;
+}
+function needLock() { return !!lockId() && !lock.ok; }
+function showLock() {
+  $('#lock').hidden = false;
+  $('#lock-pw').hidden = true;
+  $('#lock-alt').hidden = false;
+  $('#lock-err').textContent = '';
+  input.blur();
+}
+async function tryUnlock() {
+  $('#lock-err').textContent = '';
+  try {
+    if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); }
+  } catch (e) {
+    console.error(e);
+    $('#lock-err').textContent = e?.name === 'NotAllowedError' ? 'Annullato. Riprova o usa la password.' : 'Face ID non disponibile: usa la password.';
+  }
+}
+$('#lock-go').onclick = tryUnlock;
+$('#lock-alt').onclick = () => { $('#lock-pw').hidden = false; $('#lock-alt').hidden = true; setTimeout(() => $('#lock-input').focus(), 50); };
+$('#lock-pw').onsubmit = async e => {
+  e.preventDefault();
+  const pw = $('#lock-input').value;
+  if (!pw) return;
+  const h = await passHash(pw);
+  let ok = false;
+  try { ok = JSON.parse(localStorage.getItem('hb-key') || 'null')?.h === h; } catch { /* niente */ }
+  if (!ok) {
+    // telefono senza impronta salvata: si chiede al server se la password è quella di questo cervello
+    const { data } = await sb.rpc('enter_brain', { p_hash: h, p_side: state.side });
+    ok = data?.brain?.id === state.brain?.id;
+    if (ok) try { localStorage.setItem('hb-key', JSON.stringify({ h, s: state.side })); } catch { /* niente */ }
+  }
+  $('#lock-input').value = '';
+  if (!ok) { $('#lock-err').textContent = 'Password sbagliata'; return; }
+  lock.ok = true;
+  $('#lock').hidden = true;
+  renderMessages(true); markRead();
+};
+$('#b-lock').onclick = async e => {
+  e.stopPropagation();
+  $('#menu').hidden = true;
+  if (lockId()) {
+    if (!confirm('Togliere il blocco con Face ID da questo telefono?')) return;
+    try { if (!await faceCheck()) return; } catch { return note('Serve Face ID per toglierlo'); }
+    try { localStorage.removeItem('hb-lock'); } catch { /* niente */ }
+    lockLabel();
+    return note('Blocco tolto');
+  }
+  if (!window.PublicKeyCredential) return note('Face ID non disponibile su questo browser');
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: 'Sync Agent' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'sync-agent', displayName: 'Sync Agent' },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+      timeout: 60000, attestation: 'none',
+    } });
+    if (!cred) return;
+    localStorage.setItem('hb-lock', b64u(cred.rawId));
+    lock.ok = true;
+    lockLabel();
+    note('Blocco attivo: servirà Face ID per entrare');
+  } catch (err) { console.error(err); note(err?.name === 'NotAllowedError' ? 'Attivazione annullata' : 'Face ID non disponibile'); }
+};
+lockLabel();
+
 /* ---------- scelta rapida (istantanea, nuova storia) ---------- */
 function pickMenu(title, items) {
   $('#pick-title').textContent = title;
@@ -1113,6 +1431,7 @@ $('#b-once').onclick = () => pickMenu('Istantanea · si apre una volta sola', [
     state.pendingOnce = true;
     $('#chip-name').textContent = `Istantanea · ${(f.type || '').startsWith('video/') ? 'video' : 'foto'} · ${fmtSize(f.size)}`;
     $('#chip').hidden = false;
+    sendIcon();
     // la foto appena scattata parte subito, come in Instagram; dalla galleria si può aggiungere prima un testo
     if (sel === '#once-cam') send();
   };
@@ -1120,8 +1439,8 @@ $('#b-once').onclick = () => pickMenu('Istantanea · si apre una volta sola', [
 function updateOnce(el, m) {
   const b = el.querySelector('.once-card');
   if (!b) return;
-  const vid = (m.file_type || '').startsWith('video/');
-  const what = vid ? 'video' : 'foto';
+  const ft = m.file_type || '';
+  const what = ft.startsWith('video/') ? 'video' : ft.startsWith('audio/') ? 'vocale' : 'foto';
   let tx, live = false;
   if (isMine(m)) tx = m.opened_at ? `Istantanea vista alle ${fmtTime(m.opened_at)}` : `Istantanea · ${what} inviata`;
   else if (m.opened_at) tx = 'Istantanea aperta';
@@ -1146,7 +1465,7 @@ async function openOnce(m) {
     renderMessages();
     cleanup().catch(console.error);
     const url = URL.createObjectURL(blob);
-    const vid = (m.file_type || '').startsWith('video/');
+    const vid = /^(video|audio)\//.test(m.file_type || '');
     let saved = false;
     openViewer(url, async () => {
       if (saved) return;
@@ -1346,7 +1665,8 @@ function openSheet(id) {
   const mine = state.reactions.get(id)?.get(state.side);
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
-  $('#a-save').hidden = !!m.once;
+  $('#a-save').hidden = !!m.once || !!m.nudge;
+  $('#a-reply').hidden = !!m.nudge;
   $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
   $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Salva';
   $('#a-del').textContent = isMine(m) ? 'Elimina per tutti' : 'Elimina da questo dispositivo';
@@ -1406,6 +1726,8 @@ function setEdit(id) {
     input.value = '';
     autoGrow();
   }
+  $('#b-send').dataset.mic = '';
+  sendIcon();
 }
 $('#b-unedit').onclick = () => setEdit(null);
 $('#a-edit').onclick = () => {
@@ -1481,6 +1803,8 @@ function openChat() {
   state.disguised = false;
   state.unlocked = true;
   show('s-chat');
+  if (needLock()) showLock();
+  sendIcon();
   renderHeader();
   renderMessages(true);
   markRead();
@@ -1808,6 +2132,7 @@ function stopFake() {
 }
 
 function showFake() {
+  $('#lock').hidden = true;
   closeViewer();
   closeStories();
   stnClose();
@@ -1929,6 +2254,7 @@ function arcInit() {
 }
 
 function archive(m) {
+  if (m?.nudge) return;
   if (m?.once) return;   // le istantanee entrano nell'archivio solo se le salvi mentre le guardi
   if (!m?.id || arc.ids.has(m.id) || arc.queue.some(q => q.id === m.id)) return;
   arc.queue.push(m);
@@ -2097,7 +2423,12 @@ function arcItem(r) {
     img.onclick = () => openViewer(r.gif_url, null);
     el.append(img);
   }
-  if (r.file_name) {
+  if (r.file_name && url && (r.file_type || '').startsWith('audio/')) {
+    const a = document.createElement('audio');
+    a.controls = true; a.preload = 'metadata'; a.src = url;
+    a.className = 'arc-audio';
+    el.append(a);
+  } else if (r.file_name) {
     if ((r.file_type || '').startsWith('image/') && url) {
       const img = document.createElement('img');
       img.className = 'shot'; img.alt = r.file_name; img.src = url;
@@ -2240,7 +2571,7 @@ function arcDocRow(r) {
     const url = arcBlob(r);
     if (!url) return note(r.expired ? 'Il file è scaduto dopo 90 giorni' : 'File non disponibile');
     if (isImg(r)) openViewer(url, () => arcOpenFile(url, r.file_name));
-    else if (isVideo(r)) openViewer(url, () => arcOpenFile(url, r.file_name), true);
+    else if (isVideo(r) || (r.file_type || '').startsWith('audio/')) openViewer(url, () => arcOpenFile(url, r.file_name), true);
     else arcOpenFile(url, r.file_name);
   };
   return el;
@@ -2803,9 +3134,16 @@ document.addEventListener('visibilitychange', async () => {
   markVisible(document.visibilityState === 'visible');
   if (document.visibilityState !== 'visible') {
     state.unlocked = false;
+    lock.hiddenAt = Date.now();
+    voicePlaying?.pause();
+    if (rec.mr) recStop();
     if (state.brain?.half_b) sb.rpc('touch_seen', { p_brain: state.brain.id }).then(() => {});
   } else {
     ensureAuth().catch(console.error);
+    if (lockId() && lock.hiddenAt && Date.now() - lock.hiddenAt > LOCK_AFTER) {
+      lock.ok = false;
+      if ($('#s-chat').classList.contains('active') && state.myOn) showLock();
+    }
     touchSeen();
     if (state.brain?.half_b && !state.myOn) showFake();
     else if ($('#s-chat').classList.contains('active')) pickNames();
