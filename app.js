@@ -53,7 +53,7 @@ document.body.insertAdjacentHTML('afterbegin', `
 
 <section class="screen fake" id="s-fake">
   <div class="fk-head">
-    <div class="fk-title">Sync Agent</div>
+    <div class="fk-title">Sync Agent<i class="fk-ping" id="fk-ping" hidden aria-hidden="true"></i></div>
     <div class="fk-ver" id="fk-ver">v2.14.3 · build 8842</div>
   </div>
   <div class="fk-status"><i id="fk-dot"></i><div><b id="fk-state">Connessione al coordinatore…</b><span id="fk-sub">agent-01</span></div></div>
@@ -1182,7 +1182,13 @@ function logoBeat() {
   setTimeout(() => b.classList.remove('beat'), 1800);
 }
 function feelNudge() {
-  if (state.disguised) return;   // su OFF niente di visibile: resta solo la notifica finta
+  if (state.disguised) {
+    // su OFF: vibrazione, il segnale rosso nella schermata finta e una riga di registro tecnica
+    navigator.vibrate?.([60, 90, 60, 90, 60]);
+    if (fake.running) fkLine(Date.now(), `sync-02: heartbeat ricevuto · ${ri(18, 58)} ms`);
+    fkPing();
+    return;
+  }
   navigator.vibrate?.([60, 90, 60, 90, 60]);
   logoBeat();
   note(`${state.names.other || "L'altra metà"}: ti penso`);
@@ -2184,6 +2190,13 @@ function fkPeer(log) {
   // messaggi dell'altra metà non ancora letti, travestiti da "delta" in attesa di sincronizzazione
   const n = [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m)).length;
   $('#fk-peer-seen').textContent = n ? `${n} delta in coda` : 'allineato';
+  fkPing();
+}
+// segnale rosso con le onde: un "Ti penso" arrivato e non ancora visto (nelle ultime 2 ore)
+function fkPing() {
+  const on = [...state.messages.values()].some(m => m.nudge && !isMine(m) && !m.read_at
+    && Date.now() - Date.parse(m.created_at) < 2 * 3600e3);
+  $('#fk-ping').hidden = !on;
 }
 let peerTimer = null;
 function fkPeerLater() {
