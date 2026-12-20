@@ -565,7 +565,11 @@ function onMsg(p) {
       state.messages.set(p.new.id, p.new);
       showAskPop(p.new);
     }
-    if (!isMine(p.new) && (p.new.replays || 0) > (was?.replays || 0)) { navigator.vibrate?.(30); note('Puoi rivedere l\'istantanea'); }
+    if (!isMine(p.new) && (p.new.replays || 0) > (was?.replays || 0)) {
+      navigator.vibrate?.(30);
+      state.messages.set(p.new.id, p.new);
+      showGrantPop(p.new);
+    }
   }
   state.messages.set(p.new.id, p.new);
   archive(p.new);
@@ -763,7 +767,7 @@ function liveIcon() {
 
 function updateBadge() {
   const n = state.myOn && state.brain
-    ? [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m)).length
+    ? [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !isExpired(m) && !isCleared(m)).length
     : 0;
   document.title = state.disguised ? 'Sync Agent'
     : n && document.visibilityState !== 'visible' ? '(' + n + ') halfbrain' : 'halfbrain';
@@ -1487,7 +1491,7 @@ $('#b-once').onclick = () => {
 // istantanee ricevute nelle ultime 24 ore che si possono chiedere di rivedere
 const replayable = () => [...state.messages.values()]
   .filter(m => m.once && !isMine(m) && m.file_path && Date.now() - Date.parse(m.created_at) < 864e5
-    && (m.opened_at || m.replays))
+    && (m.opened_at || m.replays) && !isCleared(m))
   .sort((a, b) => b.created_at.localeCompare(a.created_at));
 function replayMenu() {
   const list = replayable();
@@ -1497,9 +1501,13 @@ function replayMenu() {
       const ft = m.file_type || '';
       const what = ft.startsWith('video/') ? 'Video' : ft.startsWith('audio/') ? 'Vocale' : 'Foto';
       const base = `${what} delle ${fmtTime(m.created_at)}`;
-      if (!m.opened_at) return [`${base} · puoi rivederla ora`, () => openOnce(m), 'go'];
-      if (m.replay_req_at) return [`${base} · in attesa · chiedi ancora`, () => askReplay(m)];
-      return [`${base} · chiedi di rivederla`, () => askReplay(m)];
+      const go = !m.opened_at;
+      const label = go ? `${base} · puoi rivederla ora` : m.replay_req_at ? `${base} · in attesa · chiedi ancora` : `${base} · chiedi di rivederla`;
+      return [label, () => pickMenu(base, [
+        go ? ['Guardala ora', () => openOnce(m), 'go'] : [m.replay_req_at ? 'Chiedi ancora' : 'Chiedi di rivederla', () => askReplay(m)],
+        ['Togli dall\'elenco', () => dropOnce(m.id), 'danger'],
+        ['Annulla', null, 'dim'],
+      ]), go ? 'go' : ''];
     }),
     ['Annulla', null, 'dim'],
   ]);
@@ -1575,9 +1583,13 @@ async function replayAnswer(id, yes) {
 }
 /* --- popup: l'altra metà chiede di rivedere un'istantanea --- */
 let askPopId = null;
+let popMode = 'ask';
 function showAskPop(m) {
   if (state.disguised || !$('#s-chat').classList.contains('active')) return;
   askPopId = m.id;
+  popMode = 'ask';
+  $('#askpop-ok').textContent = 'Concedi';
+  $('#askpop-no').hidden = false;
   const ft = m.file_type || '';
   const what = ft.startsWith('video/') ? 'il video' : ft.startsWith('audio/') ? 'il vocale' : 'la foto';
   $('#askpop-tx').textContent = `${state.names.other || "L'altra metà"} vuole rivedere ${what} delle ${fmtTime(m.created_at)}`;
@@ -1587,13 +1599,40 @@ function showAskPop(m) {
   if (m.replay_asks > 1) $('#askpop .askpop-card').classList.add('shake');
   input.blur();
 }
-function closeAskPop() { $('#askpop').hidden = true; askPopId = null; }
-// le richieste ancora in attesa, una dopo l'altra
-function nextAskPop() {
-  const m = [...state.messages.values()].find(x => x.once && isMine(x) && x.replay_req_at && x.id !== askPopId);
-  if (m) showAskPop(m); else closeAskPop();
+// chi ha chiesto: il permesso è arrivato (una volta per ogni concessione)
+const grantKey = m => `hb-grant-${m.id}-${m.replays}`;
+function showGrantPop(m) {
+  if (state.disguised || !$('#s-chat').classList.contains('active') || isCleared(m)) return;
+  try { if (localStorage.getItem(grantKey(m))) return; localStorage.setItem(grantKey(m), '1'); } catch { /* niente */ }
+  askPopId = m.id;
+  popMode = 'grant';
+  const ft = m.file_type || '';
+  const what = ft.startsWith('video/') ? 'il video' : ft.startsWith('audio/') ? 'il vocale' : 'la foto';
+  $('#askpop-tx').textContent = `${state.names.other || "L'altra metà"} ti fa rivedere ${what} delle ${fmtTime(m.created_at)}`;
+  $('#askpop-sub').textContent = 'Una volta sola';
+  $('#askpop-ok').textContent = 'Guarda ora';
+  $('#askpop-no').hidden = true;
+  $('#askpop .askpop-card').classList.remove('shake');
+  $('#askpop').hidden = false;
+  input.blur();
 }
-$('#askpop-ok').onclick = () => { const id = askPopId; closeAskPop(); if (id) replayAnswer(id, true); };
+function closeAskPop() { $('#askpop').hidden = true; askPopId = null; }
+// prima le richieste da concedere, poi i permessi appena arrivati
+function nextAskPop() {
+  const all = [...state.messages.values()].filter(x => x.once && x.id !== askPopId && !isCleared(x));
+  const ask = all.find(x => isMine(x) && x.replay_req_at);
+  if (ask) return showAskPop(ask);
+  const grant = all.find(x => !isMine(x) && !x.opened_at && x.replays > 0);
+  if (grant) { closeAskPop(); return showGrantPop(grant); }
+  closeAskPop();
+}
+$('#askpop-ok').onclick = () => {
+  const id = askPopId, mode = popMode;
+  closeAskPop();
+  if (!id) return;
+  if (mode === 'grant') { const m = state.messages.get(id); if (m) openOnce(m); return; }
+  replayAnswer(id, true);
+};
 $('#askpop-no').onclick = () => { const id = askPopId; closeAskPop(); if (id) replayAnswer(id, false); };
 $('#askpop-later').onclick = closeAskPop;
 async function openOnce(m) {
@@ -1603,8 +1642,14 @@ async function openOnce(m) {
   try {
     // prima si scarica in memoria, poi si segna come aperta
     const { data: u, error: ue } = await sb.storage.from('files').createSignedUrl(m.file_path, 60);
-    if (ue) throw ue;
-    const blob = await (await fetch(u.signedUrl)).blob();
+    const res = ue ? null : await fetch(u.signedUrl);
+    if (!res || !res.ok) {
+      // il file non c'è più sul server: la tolgo di mezzo invece di lasciarla lì inutilizzabile
+      hideId(m.id);
+      renderMessages();
+      return note('Questa istantanea non è più disponibile: l\'ho tolta');
+    }
+    const blob = await res.blob();
     const { data, error } = await sb.rpc('open_once', { p_id: m.id });
     if (error) throw error;
     state.messages.set(data.id, data);
@@ -1627,6 +1672,13 @@ async function openOnce(m) {
     note('Istantanea non più disponibile');
     renderMessages();
   }
+}
+// toglie un'istantanea ricevuta dall'elenco e dalla chat, solo su questo telefono
+function dropOnce(id) {
+  hideId(id);
+  if (askPopId === id) closeAskPop();
+  renderMessages();
+  note('Tolta');
 }
 // salva direttamente nell'archivio (istantanee e storie), già tra i salvati
 async function arcPut(rec) {
