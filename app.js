@@ -100,6 +100,32 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="viewer-stage" id="viewer-stage"><img id="viewer-img" alt=""><video id="viewer-vid" controls playsinline preload="metadata" hidden></video></div>
 </div>
 
+<div class="story" id="story" hidden>
+  <div class="st-bars" id="st-bars"></div>
+  <div class="st-top">
+    <div class="st-who"><b id="st-who"></b><span id="st-when"></span></div>
+    <button id="st-save">Salva</button>
+    <button id="st-del" class="danger">Elimina</button>
+    <button id="st-close" aria-label="Chiudi">✕</button>
+  </div>
+  <div class="st-stage" id="st-stage"></div>
+  <div class="st-cap" id="st-cap" hidden></div>
+  <div class="st-seen" id="st-seen" hidden></div>
+  <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button aria-label="Invia">↑</button></form>
+</div>
+
+<div class="story st-new" id="st-new" hidden>
+  <div class="st-top">
+    <button id="stn-cancel">Annulla</button>
+    <div class="st-colors" id="stn-colors"></div>
+    <button id="stn-post" class="post">Pubblica</button>
+  </div>
+  <div class="st-stage" id="stn-stage"></div>
+  <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
+</div>
+<input type="file" id="st-file" accept="image/*,video/*" hidden>
+<input type="file" id="st-cam" accept="image/*,video/*" capture="environment" hidden>
+
 <section class="screen" id="s-chat">
   <header>
     <div class="left">
@@ -120,6 +146,9 @@ document.body.insertAdjacentHTML('afterbegin', `
     </div>
   </header>
   <div class="menu" id="menu" hidden>
+    <button id="b-st-new">Nuova storia</button>
+    <button id="b-st-view" hidden>Guarda le storie</button>
+    <button id="b-st-mine" hidden>Le mie storie</button>
     <button id="b-refresh">Aggiorna</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
@@ -149,6 +178,13 @@ document.body.insertAdjacentHTML('afterbegin', `
     </div>
   </div>
 
+  <div class="sheet" id="pick" hidden>
+    <div class="sheet-card">
+      <div class="pick-title" id="pick-title"></div>
+      <div class="actions" id="pick-actions"></div>
+    </div>
+  </div>
+
   <footer>
     <div class="replying editing" id="editing" hidden>
       <div><b>Modifica il messaggio</b><span id="editing-text"></span></div>
@@ -164,8 +200,11 @@ document.body.insertAdjacentHTML('afterbegin', `
     </div>
     <div class="row">
       <button class="icon" id="b-attach" aria-label="Allega file">＋</button>
+      <button class="icon once" id="b-once" aria-label="Istantanea"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.5l3 2"/></svg></button>
       <button class="icon gif" id="b-gif" aria-label="GIF" hidden>GIF</button>
       <input type="file" id="file" hidden>
+      <input type="file" id="once-cam" accept="image/*,video/*" capture="environment" hidden>
+      <input type="file" id="once-lib" accept="image/*,video/*" hidden>
       <textarea id="input" rows="1" placeholder="Scrivi…" enterkeyhint="enter"></textarea>
       <button class="icon send" id="b-send" aria-label="Invia">↑</button>
     </div>
@@ -184,6 +223,7 @@ const state = {
   pendingFile: null, sending: false, replyTo: null, sheetFor: null,
   disguised: false, unlocked: false,
   editing: null, otherTyping: false, names: { me: '', other: '' },
+  pendingOnce: false, stories: new Map(),
 };
 
 /* ---------- nomi: due parti di cervello opposte e complementari, scelte a caso ----------
@@ -466,6 +506,11 @@ function subscribe() {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'reactions' }, p => {
       if (p.old?.message_id && p.old?.side) setReaction({ ...p.old, emoji: null });
     })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'stories', filter: `brain_id=eq.${id}` }, p => setStory(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'stories', filter: `brain_id=eq.${id}` }, p => setStory(p.new))
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'stories' }, p => {
+      if (p.old?.id && state.stories.delete(p.old.id)) renderStoryRing();
+    })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .subscribe(async s => {
@@ -500,7 +545,7 @@ async function resubscribe() {
 setInterval(async () => {
   if (document.visibilityState !== 'visible' || !state.brain?.half_b) return;
   if (!$('#s-chat').classList.contains('active')) return;
-  await Promise.all([loadMessages(), loadReactions()]);
+  await Promise.all([loadMessages(), loadReactions(), loadStories()]);
   renderMessages();
   markRead();
 }, 8000);
@@ -521,7 +566,7 @@ setInterval(touchSeen, 30_000);
 
 async function startChat() {
   $('#b-gif').hidden = !CFG.giphy;
-  await Promise.all([loadStatus(), loadMessages(), loadReactions()]);
+  await Promise.all([loadStatus(), loadMessages(), loadReactions(), loadStories()]);
   if (!state.myOn && !state.unlocked) showFake(); else openChat();
   renderHeader();
   renderMessages(true);
@@ -726,7 +771,13 @@ function buildMsg(m) {
     img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
     el.append(img);
   }
-  if (m.file_path) {
+  if (m.once) {
+    const b = document.createElement('button');
+    b.className = 'once-card';
+    b.innerHTML = '<span class="ic"></span><span class="tx"></span>';
+    b.onclick = () => { const cur = state.messages.get(m.id); if (cur) openOnce(cur); };
+    el.append(b);
+  } else if (m.file_path) {
     if ((m.file_type || '').startsWith('image/')) {
       const img = document.createElement('img');
       img.className = 'shot';
@@ -767,6 +818,7 @@ function buildMsg(m) {
 /* Breve anteprima di un messaggio, per le citazioni */
 function snippet(m) {
   if (!m || isExpired(m)) return null;
+  if (m.once) return 'Istantanea';
   if (m.body) return m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body;
   if (m.gif_url) return 'GIF';
   if (m.file_path) return (m.file_type || '').startsWith('image/') ? 'Foto' : (m.file_name || 'File');
@@ -775,6 +827,15 @@ function snippet(m) {
 
 function updateQuote(el, m) {
   const q = el.querySelector('.quote');
+  if (m.story_quote && !m.reply_to) {
+    q.hidden = false;
+    q.classList.remove('gone');
+    q.classList.add('st');
+    q.innerHTML = '<b></b><span></span>';
+    q.firstChild.textContent = 'Storia di ' + (isMine(m) ? state.names.other : state.names.me);
+    q.lastChild.textContent = m.story_quote;
+    return;
+  }
   if (!m.reply_to && !el.dataset.replyTo) { q.hidden = true; return; }
   if (m.reply_to) el.dataset.replyTo = m.reply_to;
   const orig = state.messages.get(el.dataset.replyTo);
@@ -811,6 +872,7 @@ function jumpTo(id) {
 
 function updateMeta(el, m) {
   updateQuote(el, m);
+  if (m.once) updateOnce(el, m);
   updateReacts(el, m);
   const bubble = el.querySelector('.bubble');
   if (bubble && m.body && bubble.textContent !== m.body) bubble.textContent = m.body;
@@ -833,7 +895,7 @@ function updateMeta(el, m) {
 
 async function markRead() {
   if (document.visibilityState !== 'visible' || !$('#s-chat').classList.contains('active')) return;
-  const ids = [...state.messages.values()].filter(m => !isMine(m) && !m.read_at).map(m => m.id);
+  const ids = [...state.messages.values()].filter(m => !isMine(m) && !m.read_at && !(m.once && !m.opened_at)).map(m => m.id);
   if (!ids.length) return;
   const { data, error } = await sb.rpc('mark_read', { ids });
   if (error) return console.error(error);
@@ -899,10 +961,11 @@ $('#file').onchange = () => {
   if (!f) return;
   if (f.size > MAX_FILE) return note('File troppo grande (max 25 MB)');
   state.pendingFile = f;
+  state.pendingOnce = false;
   $('#chip-name').textContent = `${f.name} · ${fmtSize(f.size)}`;
   $('#chip').hidden = false;
 };
-$('#b-unattach').onclick = () => { state.pendingFile = null; $('#chip').hidden = true; };
+$('#b-unattach').onclick = () => { state.pendingFile = null; state.pendingOnce = false; $('#chip').hidden = true; };
 function note(text) {
   $('#chip-name').textContent = text;
   $('#chip').hidden = false;
@@ -932,6 +995,7 @@ async function send(extra = {}) {
         .upload(path, file, { contentType: file.type || 'application/octet-stream' });
       if (error) throw error;
       fields = { file_path: path, file_name: file.name, file_type: file.type || null, file_size: file.size };
+      if (state.pendingOnce) fields.once = true;
     }
     if (state.replyTo && state.messages.has(state.replyTo)) fields.reply_to = state.replyTo;
     const insert = () => sb.from('messages')
@@ -950,6 +1014,7 @@ async function send(extra = {}) {
       input.value = '';
       autoGrow();
       state.pendingFile = null;
+      state.pendingOnce = false;
       $('#chip').hidden = true;
     }
     renderMessages(true);
@@ -985,10 +1050,14 @@ function viewLater(src, save) {
   clearTimeout(viewTimer);
   viewTimer = setTimeout(() => openViewer(src, save), 300);
 }
-function openViewer(src, save, video = false) {
+let viewClose = null;
+function openViewer(src, save, video = false, opts = {}) {
   if (!src) return;
   viewSave = save;
+  viewClose = opts.onClose || null;
   $('#b-view-save').hidden = !save;
+  $('#b-view-save').textContent = opts.label || 'Scarica';
+  $('#viewer').classList.toggle('once', !!opts.once);
   const img = $('#viewer-img'), vid = $('#viewer-vid');
   $('#viewer').classList.toggle('vid', video);
   $('#viewer-stage').style.touchAction = video ? 'auto' : 'none';
@@ -1003,11 +1072,109 @@ function closeViewer() {
   $('#viewer').hidden = true;
   $('#viewer-img').removeAttribute('src');
   const vid = $('#viewer-vid'); vid.pause(); vid.removeAttribute('src'); vid.load();
-  $('#viewer').classList.remove('vid');
+  $('#viewer').classList.remove('vid', 'once');
   viewSave = null;
+  const c = viewClose; viewClose = null;
+  if (c) c();
 }
 $('#b-view-close').onclick = closeViewer;
 $('#b-view-save').onclick = () => { if (viewSave) viewSave(); };
+
+/* ---------- scelta rapida (istantanea, nuova storia) ---------- */
+function pickMenu(title, items) {
+  $('#pick-title').textContent = title;
+  $('#pick-actions').replaceChildren(...items.map(([label, fn, cls]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (cls) b.className = cls;
+    b.onclick = () => { closePick(); fn?.(); };
+    return b;
+  }));
+  input.blur();
+  $('#pick').hidden = false;
+}
+function closePick() { $('#pick').hidden = true; }
+$('#pick').addEventListener('click', e => { if (e.target.id === 'pick') closePick(); });
+
+/* ---------- istantanee: si aprono una volta sola ---------- */
+$('#b-once').onclick = () => pickMenu('Istantanea · si apre una volta sola', [
+  ['Scatta ora', () => $('#once-cam').click()],
+  ['Scegli dalla galleria', () => $('#once-lib').click()],
+  ['Annulla', null, 'dim'],
+]);
+['#once-cam', '#once-lib'].forEach(sel => {
+  $(sel).onchange = () => {
+    const f = $(sel).files[0];
+    $(sel).value = '';
+    if (!f) return;
+    if (!/^(image|video)\//.test(f.type || '')) return note('Solo foto o video');
+    if (f.size > MAX_FILE) return note('File troppo grande (max 25 MB)');
+    state.pendingFile = f;
+    state.pendingOnce = true;
+    $('#chip-name').textContent = `Istantanea · ${(f.type || '').startsWith('video/') ? 'video' : 'foto'} · ${fmtSize(f.size)}`;
+    $('#chip').hidden = false;
+    // la foto appena scattata parte subito, come in Instagram; dalla galleria si può aggiungere prima un testo
+    if (sel === '#once-cam') send();
+  };
+});
+function updateOnce(el, m) {
+  const b = el.querySelector('.once-card');
+  if (!b) return;
+  const vid = (m.file_type || '').startsWith('video/');
+  const what = vid ? 'video' : 'foto';
+  let tx, live = false;
+  if (isMine(m)) tx = m.opened_at ? `Istantanea vista alle ${fmtTime(m.opened_at)}` : `Istantanea · ${what} inviata`;
+  else if (m.opened_at) tx = 'Istantanea aperta';
+  else { tx = `Istantanea · tocca per vedere`; live = true; }
+  b.classList.toggle('live', live);
+  b.disabled = !live;
+  b.querySelector('.ic').textContent = live ? '◉' : '○';
+  b.querySelector('.tx').textContent = tx;
+}
+async function openOnce(m) {
+  if (isMine(m) || m.opened_at || !m.file_path) return;
+  const b = state.nodes.get(m.id)?.querySelector('.once-card');
+  if (b) { b.disabled = true; b.querySelector('.tx').textContent = 'Apertura…'; }
+  try {
+    // prima si scarica in memoria, poi si segna come aperta: il file sul server sparisce subito dopo
+    const { data: u, error: ue } = await sb.storage.from('files').createSignedUrl(m.file_path, 60);
+    if (ue) throw ue;
+    const blob = await (await fetch(u.signedUrl)).blob();
+    const { data, error } = await sb.rpc('open_once', { p_id: m.id });
+    if (error) throw error;
+    state.messages.set(data.id, data);
+    renderMessages();
+    cleanup().catch(console.error);
+    const url = URL.createObjectURL(blob);
+    const vid = (m.file_type || '').startsWith('video/');
+    let saved = false;
+    openViewer(url, async () => {
+      if (saved) return;
+      saved = true;
+      $('#b-view-save').textContent = 'Salvata ✓';
+      await arcPut({
+        id: m.id, brain_id: m.brain_id, created_at: m.created_at, mine: false, body: null, gif_url: null,
+        file_name: m.file_name || (vid ? 'istantanea.mp4' : 'istantanea.jpg'), file_type: m.file_type, file_size: blob.size,
+        quote: 'Istantanea', data: await blob.arrayBuffer(),
+      });
+    }, vid, { label: 'Salva', once: true, onClose: () => setTimeout(() => URL.revokeObjectURL(url), 1000) });
+  } catch (e) {
+    console.error(e);
+    note('Istantanea non più disponibile');
+    renderMessages();
+  }
+}
+// salva direttamente nell'archivio (istantanee e storie), già tra i salvati
+async function arcPut(rec) {
+  await arcInit().catch(console.error);
+  rec = { saved: true, archived_at: new Date().toISOString(), ...rec };
+  try {
+    await arcReq('readwrite', st => st.put(rec));
+    arc.ids.add(rec.id);
+    arc.saved.add(rec.id);
+    note('Salvato nell\'archivio');
+  } catch (e) { console.error(e); note('Archiviazione non riuscita'); }
+}
 // due dita: si allarga o si stringe la foto; un dito: si sposta quando è ingrandita;
 // doppio tocco: ingrandisce o torna intera; tocco sul fondo: chiude
 const vz = { s: 1, x: 0, y: 0, pts: new Map(), start: null, lastTap: 0, moved: false };
@@ -1179,6 +1346,7 @@ function openSheet(id) {
   const mine = state.reactions.get(id)?.get(state.side);
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
+  $('#a-save').hidden = !!m.once;
   $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
   $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Salva';
   $('#a-del').textContent = isMine(m) ? 'Elimina per tutti' : 'Elimina da questo dispositivo';
@@ -1641,6 +1809,9 @@ function stopFake() {
 
 function showFake() {
   closeViewer();
+  closeStories();
+  stnClose();
+  closePick();
   state.disguised = true;
   state.unlocked = false;
   closeSheet();
@@ -1758,6 +1929,7 @@ function arcInit() {
 }
 
 function archive(m) {
+  if (m?.once) return;   // le istantanee entrano nell'archivio solo se le salvi mentre le guardi
   if (!m?.id || arc.ids.has(m.id) || arc.queue.some(q => q.id === m.id)) return;
   arc.queue.push(m);
   arcPump();
@@ -2276,6 +2448,307 @@ $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive
   logo.addEventListener('click', e => { if (opened) { e.stopImmediatePropagation(); opened = false; } }, true);
 }
 
+/* ---------- storie: 24 ore, poi spariscono dal server ---------- */
+const ST_COLORS = ['#e9675f', '#2f5d4a', '#2b2933', '#c9963b', '#3f5f8f', '#7b4f8e'];
+const ST_MS = 5000;
+const stAlive = s => Date.parse(s.expires_at) > Date.now();
+const theirStories = () => [...state.stories.values()].filter(s => stAlive(s) && s.side !== state.side)
+  .sort((a, b) => a.created_at.localeCompare(b.created_at));
+const myStories = () => [...state.stories.values()].filter(s => stAlive(s) && s.side === state.side)
+  .sort((a, b) => a.created_at.localeCompare(b.created_at));
+
+async function loadStories() {
+  if (!state.brain) return;
+  const { data, error } = await sb.from('stories').select('*').eq('brain_id', state.brain.id).order('created_at');
+  if (error) return console.error(error);
+  state.stories = new Map((data || []).map(s => [s.id, s]));
+  renderStoryRing();
+}
+function setStory(s) {
+  state.stories.set(s.id, s);
+  renderStoryRing();
+  if (st.list?.some(x => x.id === s.id)) stInfo();
+}
+function renderStoryRing() {
+  const theirs = theirStories(), mine = myStories();
+  const btn = $('#b-menu');
+  btn.classList.toggle('ring', theirs.length > 0);
+  btn.classList.toggle('unseen', theirs.some(s => !s.seen_at));
+  $('#b-st-view').hidden = !theirs.length;
+  $('#b-st-view').textContent = theirs.length === 1 ? 'Guarda la storia' : `Guarda le storie (${theirs.length})`;
+  $('#b-st-mine').hidden = !mine.length;
+  $('#b-st-mine').textContent = mine.length === 1 ? 'La mia storia' : `Le mie storie (${mine.length})`;
+}
+setInterval(() => { if (state.brain) renderStoryRing(); }, 60000);
+
+$('#b-st-view').onclick = () => openStories(false);
+$('#b-st-mine').onclick = () => openStories(true);
+$('#b-st-new').onclick = () => pickMenu('Nuova storia · visibile 24 ore', [
+  ['Scatta ora', () => $('#st-cam').click()],
+  ['Foto o video dalla galleria', () => $('#st-file').click()],
+  ['Solo testo', () => stNew(null)],
+  ['Annulla', null, 'dim'],
+]);
+['#st-file', '#st-cam'].forEach(sel => {
+  $(sel).onchange = () => {
+    const f = $(sel).files[0];
+    $(sel).value = '';
+    if (!f) return;
+    if (!/^(image|video)\//.test(f.type || '')) return note('Solo foto o video');
+    if (f.size > MAX_FILE) return note('File troppo grande (max 25 MB)');
+    stNew(f);
+  };
+});
+
+/* --- composizione --- */
+const stn = { file: null, url: null, bg: ST_COLORS[0] };
+$('#stn-colors').replaceChildren(...ST_COLORS.map(c => {
+  const b = document.createElement('button');
+  b.style.background = c;
+  b.onclick = () => { stn.bg = c; stnPaint(); };
+  return b;
+}));
+function stnPaint() {
+  $('#st-new').style.background = stn.file ? '#000' : stn.bg;
+  [...$('#stn-colors').children].forEach(b => b.classList.toggle('on', b.style.background && stn.bg === rgbHex(b.style.background)));
+}
+const rgbHex = c => '#' + (c.match(/\d+/g) || []).slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('');
+function stNew(file) {
+  $('#menu').hidden = true;
+  stn.file = file;
+  if (stn.url) URL.revokeObjectURL(stn.url);
+  stn.url = file ? URL.createObjectURL(file) : null;
+  const stage = $('#stn-stage');
+  stage.replaceChildren();
+  if (file) {
+    const vid = file.type.startsWith('video/');
+    const m = document.createElement(vid ? 'video' : 'img');
+    m.src = stn.url;
+    if (vid) { m.autoplay = true; m.loop = true; m.muted = true; m.playsInline = true; }
+    stage.append(m);
+  }
+  $('#st-new').classList.toggle('media', !!file);
+  $('#stn-colors').hidden = !!file;
+  const t = $('#stn-text');
+  t.value = '';
+  t.placeholder = file ? 'Aggiungi una didascalia…' : 'Scrivi…';
+  stnPaint();
+  $('#st-new').hidden = false;
+  input.blur();
+  if (!file) setTimeout(() => t.focus(), 50);
+}
+function stnClose() {
+  $('#st-new').hidden = true;
+  $('#stn-stage').replaceChildren();
+  if (stn.url) URL.revokeObjectURL(stn.url);
+  stn.url = null; stn.file = null;
+}
+$('#stn-cancel').onclick = stnClose;
+$('#stn-post').onclick = async () => {
+  const body = $('#stn-text').value.trim();
+  if (!stn.file && !body) return $('#stn-text').focus();
+  const btn = $('#stn-post');
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    await ensureAuth();
+    const row = { brain_id: state.brain.id, body: body || null };
+    if (stn.file) {
+      const f = stn.file;
+      const safe = f.name.replace(/[^\w.\-]+/g, '_').slice(-60) || 'storia';
+      const path = `${state.brain.id}/story-${crypto.randomUUID()}-${safe}`;
+      const { error } = await sb.storage.from('files').upload(path, f, { contentType: f.type || 'application/octet-stream' });
+      if (error) throw error;
+      Object.assign(row, { kind: f.type.startsWith('video/') ? 'video' : 'image', file_path: path, file_type: f.type, file_size: f.size });
+    } else Object.assign(row, { kind: 'text', bg: stn.bg });
+    const { data, error } = await sb.from('stories').insert(row).select().single();
+    if (error) throw error;
+    state.stories.set(data.id, data);
+    renderStoryRing();
+    stnClose();
+    note('Storia pubblicata · resta 24 ore');
+  } catch (e) {
+    console.error(e);
+    note('Pubblicazione non riuscita: ' + errIt(e));
+  } finally { btn.disabled = false; btn.textContent = 'Pubblica'; }
+};
+
+/* --- visione --- */
+const st = { list: null, i: 0, mine: false, t0: 0, dur: ST_MS, paused: false, raf: 0, el: null, holdT: 0, held: false };
+function openStories(mine) {
+  $('#menu').hidden = true;
+  const list = mine ? myStories() : theirStories();
+  if (!list.length) return note(mine ? 'Nessuna storia attiva' : 'Nessuna storia');
+  st.list = list; st.mine = mine;
+  // si riparte dalla prima non ancora vista
+  st.i = mine ? 0 : Math.max(0, list.findIndex(s => !s.seen_at));
+  $('#st-bars').replaceChildren(...list.map(() => { const b = document.createElement('i'); b.append(document.createElement('b')); return b; }));
+  $('#story').classList.toggle('mine', mine);
+  $('#story').hidden = false;
+  input.blur();
+  stShow();
+}
+function closeStories() {
+  if (!st.list) return;
+  cancelAnimationFrame(st.raf);
+  st.el?.pause?.();
+  $('#st-stage').replaceChildren();
+  $('#story').hidden = true;
+  $('#st-input').value = '';
+  st.list = null; st.el = null;
+  renderStoryRing();
+}
+async function stShow() {
+  cancelAnimationFrame(st.raf);
+  const s = st.list[st.i];
+  if (!s) return closeStories();
+  [...$('#st-bars').children].forEach((b, k) => { b.firstChild.style.width = k < st.i ? '100%' : '0%'; });
+  const stage = $('#st-stage');
+  stage.replaceChildren();
+  $('#story').style.background = s.kind === 'text' ? (s.bg || ST_COLORS[0]) : '#000';
+  st.el = null; st.dur = ST_MS; st.paused = true;
+  stInfo();
+  $('#st-save').textContent = arc.saved.has('story-' + s.id) ? 'Salvata ✓' : 'Salva';
+  if (s.kind === 'text') {
+    const t = document.createElement('div');
+    t.className = 'st-text';
+    t.textContent = s.body;
+    stage.append(t);
+    $('#st-cap').hidden = true;
+  } else {
+    const u = await signedUrl(s.file_path);
+    if (st.list?.[st.i] !== s) return;
+    const vid = s.kind === 'video';
+    const m = document.createElement(vid ? 'video' : 'img');
+    if (vid) { m.playsInline = true; m.preload = 'auto'; }
+    stage.append(m);
+    st.el = m;
+    await new Promise(res => {
+      if (vid) { m.onloadedmetadata = res; m.onerror = res; }
+      else { m.onload = res; m.onerror = res; }
+      m.src = u || '';
+      setTimeout(res, 8000);
+    });
+    if (st.list?.[st.i] !== s) return;
+    if (vid && isFinite(m.duration)) st.dur = Math.min(60000, Math.max(1000, m.duration * 1000));
+    if (vid) m.play().catch(() => { m.muted = true; m.play().catch(() => {}); });
+    $('#st-cap').hidden = !s.body;
+    $('#st-cap').textContent = s.body || '';
+  }
+  if (!st.mine && !s.seen_at) sb.rpc('see_story', { p_id: s.id }).then(({ data }) => { if (data) setStory(Array.isArray(data) ? data[0] || s : data); });
+  st.t0 = performance.now(); st.paused = false;
+  stTick();
+}
+function stInfo() {
+  const s = st.list?.[st.i];
+  if (!s) return;
+  const cur = state.stories.get(s.id) || s;
+  $('#st-who').textContent = st.mine ? 'La tua storia' : (state.names.other || 'Storia');
+  const ago = Math.max(1, Math.round((Date.now() - Date.parse(cur.created_at)) / 60000));
+  $('#st-when').textContent = ago < 60 ? `${ago} min fa` : `${Math.round(ago / 60)} h fa`;
+  const seen = $('#st-seen');
+  seen.hidden = !st.mine;
+  if (st.mine) seen.textContent = cur.seen_at ? `Vista alle ${fmtTime(cur.seen_at)}` : 'Non ancora vista';
+}
+function stTick() {
+  st.raf = requestAnimationFrame(() => {
+    if (!st.list) return;
+    if (!st.paused) {
+      const k = Math.min(1, (performance.now() - st.t0) / st.dur);
+      const bar = $('#st-bars').children[st.i];
+      if (bar) bar.firstChild.style.width = (k * 100).toFixed(2) + '%';
+      if (k >= 1) return stGo(1);
+    }
+    stTick();
+  });
+}
+function stPause(on) {
+  if (!st.list || st.paused === on) return;
+  if (on) { st.pausedAt = performance.now(); st.el?.pause?.(); }
+  else { st.t0 += performance.now() - (st.pausedAt || performance.now()); st.el?.play?.().catch(() => {}); }
+  st.paused = on;
+}
+function stGo(d) {
+  st.el?.pause?.();
+  st.i += d;
+  if (st.i < 0) st.i = 0;
+  if (st.i >= st.list.length) return closeStories();
+  stShow();
+}
+{
+  // tocco a sinistra: indietro; a destra: avanti; tieni premuto: pausa
+  const stage = $('#st-stage');
+  stage.addEventListener('pointerdown', () => {
+    st.held = false;
+    clearTimeout(st.holdT);
+    st.holdT = setTimeout(() => { st.held = true; stPause(true); }, 220);
+  });
+  stage.addEventListener('pointerup', e => {
+    clearTimeout(st.holdT);
+    if (st.held) { st.held = false; return stPause(false); }
+    const r = stage.getBoundingClientRect();
+    stGo(e.clientX - r.left < r.width * 0.3 ? -1 : 1);
+  });
+  stage.addEventListener('pointercancel', () => { clearTimeout(st.holdT); if (st.held) stPause(false); st.held = false; });
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+}
+$('#st-close').onclick = closeStories;
+$('#st-input').addEventListener('focus', () => stPause(true));
+$('#st-input').addEventListener('blur', () => { if (!$('#st-input').value) stPause(false); });
+$('#st-reply').onsubmit = async e => {
+  e.preventDefault();
+  const s = st.list?.[st.i];
+  const text = $('#st-input').value.trim();
+  if (!s || !text) return;
+  const what = s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
+    : s.kind === 'video' ? 'video' : 'foto';
+  try {
+    await ensureAuth();
+    const { data, error } = await sb.from('messages')
+      .insert({ brain_id: state.brain.id, body: text, story_quote: what }).select().single();
+    if (error) throw error;
+    state.messages.set(data.id, data);
+    archive(data);
+    renderMessages(true);
+    $('#st-input').value = '';
+    $('#st-input').blur();
+    note('Risposta inviata');
+  } catch (err) { console.error(err); note('Invio non riuscito: ' + errIt(err)); }
+};
+$('#st-save').onclick = async () => {
+  const s = st.list?.[st.i];
+  if (!s || arc.saved.has('story-' + s.id)) return;
+  stPause(true);
+  $('#st-save').textContent = '…';
+  let data = null;
+  if (s.file_path) {
+    try { data = await (await fetch(await signedUrl(s.file_path))).arrayBuffer(); }
+    catch (e) { console.error(e); $('#st-save').textContent = 'Salva'; return note('Salvataggio non riuscito'); }
+  }
+  await arcPut({
+    id: 'story-' + s.id, brain_id: s.brain_id, created_at: s.created_at, mine: s.side === state.side,
+    body: s.body || null, gif_url: null, quote: 'Storia', story: true, bg: s.bg || null,
+    file_name: s.file_path ? (s.kind === 'video' ? 'storia.mp4' : 'storia.jpg') : null,
+    file_type: s.file_type || null, file_size: s.file_size || null, data,
+  });
+  $('#st-save').textContent = 'Salvata ✓';
+  stPause(false);
+};
+$('#st-del').onclick = async () => {
+  const s = st.list?.[st.i];
+  if (!s) return;
+  stPause(true);
+  if (!confirm('Eliminare questa storia? Sparisce anche per l\'altra metà.')) return stPause(false);
+  const { error } = await sb.from('stories').delete().eq('id', s.id);
+  if (error) { console.error(error); stPause(false); return note('Eliminazione non riuscita'); }
+  state.stories.delete(s.id);
+  cleanup().catch(console.error);
+  st.list.splice(st.i, 1);
+  $('#st-bars').lastElementChild?.remove();
+  if (!st.list.length) return closeStories();
+  if (st.i >= st.list.length) st.i = st.list.length - 1;
+  stShow();
+};
+
 /* ---------- pulizia: messaggi scaduti e file orfani ---------- */
 async function cleanup() {
   if (!state.brain) return;
@@ -2286,7 +2759,12 @@ async function cleanup() {
 }
 
 /* ---------- dividere il cervello ---------- */
-$('#b-menu').onclick = e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
+$('#b-menu').onclick = e => {
+  e.stopPropagation();
+  // c'è una storia nuova dell'altra metà: il logo la apre, come la foto profilo su Instagram
+  if ($('#menu').hidden && theirStories().some(s => !s.seen_at)) return openStories(false);
+  $('#menu').hidden = !$('#menu').hidden;
+};
 document.addEventListener('click', () => { $('#menu').hidden = true; });
 $('#b-refresh').onclick = () => location.reload();
 $('#b-split').onclick = () => split();
