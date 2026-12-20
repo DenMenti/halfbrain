@@ -67,7 +67,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="fk-label">Nodi</div>
   <div class="fk-nodes">
     <div><i class="ok"></i><b>agent-01</b><span>questo nodo</span><em>attivo</em></div>
-    <div><i id="fk-peer-dot"></i><b>sync-02</b><span id="fk-peer-seen">peer</span><em id="fk-peer">inattivo</em></div>
+    <div><i id="fk-peer-dot"></i><b>sync-02</b><span id="fk-peer-seen">peer</span><em id="fk-peer">inattivo</em><button class="fk-pingbtn" id="fk-pingbtn">ping</button></div>
     <div><i class="ok"></i><b>coordinator</b><span id="fk-rtt">rtt – ms</span><em>raggiungibile</em></div>
   </div>
   <div class="fk-label">Registro</div>
@@ -705,6 +705,8 @@ const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window &&
 let swReg = null, pushEndpoint = null;
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(console.error);
+  // il service worker deve poter ricambiare il "Ti penso" dalla notifica anche ad app chiusa
+  navigator.serviceWorker.ready.then(r => r.active?.postMessage({ t: 'cfg', url: CFG.url, key: CFG.key })).catch(() => {});
 }
 
 function b64ToBytes(b64) {
@@ -1255,21 +1257,39 @@ $('#b-view-save').onclick = () => { if (viewSave) viewSave(); };
 
 /* ---------- "Ti penso": un pensiero senza parole ---------- */
 let lastNudge = 0;
-async function sendNudge() {
+async function sendNudge(fromFake) {
   $('#menu').hidden = true;
-  if (!state.brain?.half_b) return;
-  if (Date.now() - lastNudge < 8000) return note('Arrivato, aspetta un attimo prima del prossimo');
+  if (!state.brain?.half_b) return fromFake ? false : undefined;
+  if (Date.now() - lastNudge < 8000) return fromFake ? 'wait' : note('Arrivato, aspetta un attimo prima del prossimo');
   lastNudge = Date.now();
   navigator.vibrate?.([30, 60, 30]);
-  logoBeat();
+  if (!fromFake) logoBeat();
   try {
     await ensureAuth();
     const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, nudge: true }).select().single();
     if (error) throw error;
     state.messages.set(data.id, data);
     renderMessages(true);
-  } catch (e) { lastNudge = 0; console.error(e); note('Pensiero non mandato: ' + errIt(e)); }
+    return true;
+  } catch (e) {
+    lastNudge = 0; console.error(e);
+    if (!fromFake) note('Pensiero non mandato: ' + errIt(e));
+    return false;
+  }
 }
+// dalla schermata finta: il "ping" a sync-02 è un "Ti penso", raccontato come un ping di rete
+let fkSeq = 0;
+$('#fk-pingbtn').onclick = async () => {
+  const b = $('#fk-pingbtn');
+  if (b.disabled) return;
+  b.disabled = true; b.textContent = '…';
+  const r = await sendNudge(true);
+  fkSeq++;
+  if (r === true) { b.textContent = 'ok'; fkLine(Date.now(), `ping sync-02: icmp_seq=${fkSeq} ttl=64 time=${ri(18, 58)} ms`); }
+  else if (r === 'wait') { b.textContent = 'attendi'; fkLine(Date.now(), 'ping sync-02: rate limit, riprova tra qualche secondo'); }
+  else { b.textContent = 'errore'; fkLine(Date.now(), `ping sync-02: icmp_seq=${fkSeq} request timeout`); }
+  setTimeout(() => { b.textContent = 'ping'; b.disabled = false; }, 1800);
+};
 function logoBeat() {
   const b = $('#b-menu');
   b.classList.remove('beat'); void b.offsetWidth; b.classList.add('beat');
