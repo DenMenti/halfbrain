@@ -1164,7 +1164,7 @@ let lastNudge = 0;
 async function sendNudge() {
   $('#menu').hidden = true;
   if (!state.brain?.half_b) return;
-  if (Date.now() - lastNudge < 8000) return note('Pensiero già mandato');
+  if (Date.now() - lastNudge < 8000) return note('Arrivato, aspetta un attimo prima del prossimo');
   lastNudge = Date.now();
   navigator.vibrate?.([30, 60, 30]);
   logoBeat();
@@ -1185,13 +1185,13 @@ function feelNudge() {
   if (state.disguised) return;   // su OFF niente di visibile: resta solo la notifica finta
   navigator.vibrate?.([60, 90, 60, 90, 60]);
   logoBeat();
-  note(`${state.names.other || "L'altra metà"} ti sta pensando`);
+  note(`${state.names.other || "L'altra metà"}: ti penso`);
 }
 function updateNudge(el, m) {
   const t = el.querySelector('.nudge-line');
-  const who = state.names.other || "L'altra metà";
-  t.textContent = isMine(m) ? `Hai mandato un pensiero · ${fmtTime(m.created_at)}`
-    : `${who} ti ha pensato · ${fmtTime(m.created_at)}`;
+  // si legge come un piccolo messaggio, dalla parte di chi l'ha mandato
+  t.innerHTML = '<b>Ti penso</b><small></small>';
+  t.querySelector('small').textContent = fmtTime(m.created_at);
   if (m.read_at) {
     const left = TTL_MS - (Date.now() - Date.parse(m.read_at));
     el.style.opacity = (0.35 + 0.65 * Math.max(0, left / TTL_MS)).toFixed(2);
