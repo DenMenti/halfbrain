@@ -351,3 +351,48 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 #stn-text::placeholder{color:rgba(255,255,255,.6)}
 .st-new.media #stn-text{margin:auto 0 calc(env(safe-area-inset-bottom) + 18px);height:auto;min-height:48px;max-height:22vh;
   font-size:17px;font-weight:500;padding:12px 18px;background:linear-gradient(transparent,rgba(0,0,0,.5))}
+
+/* ---------- "Ti penso" ---------- */
+.msg.nudge{align-self:center;max-width:90%;align-items:center}
+.nudge-line{font-size:12.5px;color:var(--dim);padding:6px 12px;border-radius:14px;background:var(--panel);text-align:center}
+.nudge-line::before{content:"\25CF\25CF  ";letter-spacing:-.18em;color:var(--on);margin-right:4px}
+.msg.nudge.theirs .nudge-line{color:var(--ink)}
+#b-menu.beat .logo{animation:beat 1.6s ease-in-out}
+@keyframes beat{0%,100%{transform:scale(1)}12%{transform:scale(1.18)}24%{transform:scale(.96)}36%{transform:scale(1.12)}52%{transform:scale(1)}}
+#b-menu.beat .logo .l{animation:halfL 1.6s ease-in-out}
+#b-menu.beat .logo .r{animation:halfR 1.6s ease-in-out}
+@keyframes halfL{0%,100%{transform:translateX(-3px)}30%{transform:translateX(0)}}
+@keyframes halfR{0%,100%{transform:translateX(3px)}30%{transform:translateX(0)}}
+.other{cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none}
+
+/* ---------- vocali ---------- */
+.rec{display:flex;align-items:center;gap:6px}
+.rec[hidden]{display:none}
+.rec-body{flex:1;min-width:0;height:40px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:20px;border:1px solid var(--line);overflow:hidden}
+.rec-dot{width:9px;height:9px;border-radius:50%;background:var(--on);flex:none;animation:recdot 1s ease-in-out infinite}
+@keyframes recdot{50%{opacity:.25}}
+#rec-time{font-variant-numeric:tabular-nums;font-size:14px;flex:none;min-width:34px}
+.rec-wave{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:2px;height:24px;overflow:hidden}
+.rec-wave i{width:2.5px;border-radius:2px;background:var(--on);flex:none}
+.rec-once{height:40px;min-width:40px;padding:0 10px;border-radius:20px;border:1px solid var(--line);color:var(--dim);font-size:13px;font-weight:700;flex:none}
+.rec-once.on{border-color:var(--on);color:var(--on);background:rgba(233,103,95,.12)}
+.voice{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 8px;border-radius:20px;background:var(--panel);border:1px solid var(--line);min-width:200px;max-width:260px}
+.mine .voice{background:#2a2830}
+.vplay{width:34px;height:34px;border-radius:50%;background:var(--on);color:#111;font-size:12px;flex:none;display:flex;align-items:center;justify-content:center;padding-left:1px}
+.vbars{flex:1;display:flex;align-items:center;gap:2px;height:26px;cursor:pointer}
+.vbars i{flex:1;min-width:2px;max-width:3px;border-radius:2px;background:var(--dim);opacity:.6}
+.vbars i.on{background:var(--on);opacity:1}
+.vtime{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none;min-width:30px;text-align:right}
+.arc-audio{width:240px;max-width:100%;height:40px}
+
+/* ---------- blocco con Face ID ---------- */
+.lock{position:fixed;inset:0;z-index:80;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  padding:24px;padding-top:env(safe-area-inset-top);animation:fade .15s ease}
+.lock[hidden]{display:none}
+.lock p{margin:6px 0 8px;color:var(--dim);font-size:15px}
+.lock-btn{min-width:220px;padding:13px 20px;border-radius:14px;background:var(--on);color:#111;font-weight:600;font-size:16px}
+.lock-alt{color:var(--dim);font-size:14px;padding:8px}
+.lock-pw{display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;max-width:280px}
+.lock-pw[hidden]{display:none}
+.lock-pw .field{width:100%}
+.lock-err{min-height:18px;color:var(--on);font-size:13px;text-align:center}
