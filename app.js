@@ -136,8 +136,11 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="stn-trash" id="stn-trash" hidden>🗑</div>
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
   <div class="ted" id="ted" hidden>
-    <div class="ted-top"><button id="ted-style" class="ted-style" aria-label="Stile del testo">A</button><div class="ted-colors" id="ted-colors"></div><button id="ted-ok" class="post">Fatto</button></div>
-    <div class="ted-mid"><textarea id="ted-in" maxlength="200" rows="1" placeholder="Scrivi…"></textarea></div>
+    <div class="ted-top"><button id="ted-align" class="ted-btn" aria-label="Allineamento"></button><button id="ted-style" class="ted-btn" aria-label="Sfondo del testo">A</button><span class="ted-sp"></span><button id="ted-ok" class="post">Fatto</button></div>
+    <div class="ted-fonts" id="ted-fonts"></div>
+    <div class="ted-row"><span>Testo</span><div class="ted-colors" id="ted-colors"></div></div>
+    <div class="ted-row" id="ted-bgrow"><span>Sfondo</span><div class="ted-colors" id="ted-bgcolors"></div></div>
+    <div class="ted-mid" id="ted-mid"><div id="ted-in" contenteditable="plaintext-only" data-ph="Scrivi…" autocapitalize="sentences"></div></div>
   </div>
   <div class="stk-sheet" id="stk-sheet" hidden>
     <div class="stk-card">
@@ -3378,7 +3381,7 @@ function stnPaint() {
   [...$('#stn-colors').children].forEach(b => b.classList.toggle('on', b.style.background && stn.bg === rgbHex(b.style.background)));
 }
 const rgbHex = c => '#' + (c.match(/\d+/g) || []).slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('');
-function stNew(file) {
+function stNew(file, quiet) {
   $('#menu').hidden = true;
   stn.edit = null;
   $('#stn-post').textContent = 'Pubblica';
@@ -3418,7 +3421,9 @@ function stNew(file) {
   stnPaint();
   $('#st-new').hidden = false;
   input.blur();
-  if (!file) setTimeout(() => { if (!stn.edit) t.focus(); }, 50);
+  // solo testo: si scrive nell'editor, e il testo diventa un blocco da spostare e ridimensionare
+  t.hidden = !file;
+  if (!file && !quiet) tedOpen(null);
 }
 function stnClose() {
   $('#st-new').hidden = true;
@@ -3442,20 +3447,52 @@ const STK_EMOJI = ['😍', '😂', '🥹', '😘', '🥰', '😎', '🤔', '😴
   '🍸', '🍷', '☕', '🍕', '🎶', '📷', '🎨', '🚗', '🏠', '🌊', '🌹', '🍂', '🎄', '🎁', '👀', '💋'];
 const layPack = l => {
   const o = { t: l.t, x: +l.x.toFixed(4), y: +l.y.toFixed(4), s: +l.s.toFixed(3), r: +l.r.toFixed(3) };
-  if (l.text != null) o.text = String(l.text).slice(0, 200);
-  if (l.c) o.c = l.c;
-  if (l.st) o.st = l.st;
+  if (l.text != null) o.text = String(l.text).slice(0, 300);
+  for (const k of ['c', 'b', 'st', 'a', 'f']) if (l[k]) o[k] = l[k];
   return o;
 };
+/* caratteri per i testi delle storie: arrivano da jsDelivr (lo stesso servizio della libreria),
+   il telefono li scarica solo quando servono e poi li tiene in memoria */
+const FONTS = {
+  app:   { n: 'Classico',   css: 'inherit', w: 700, k: 1 },
+  syne:  { n: 'Moderno',    css: "'Syne', sans-serif", w: 700, k: 1, src: 'syne@5.3.1/files/syne-latin-700-normal' },
+  play:  { n: 'Serif',      css: "'Playfair Display', serif", w: 600, k: 1.05, src: 'playfair-display@5.3.1/files/playfair-display-latin-600-normal' },
+  fra:   { n: 'Editoriale', css: "'Fraunces', serif", w: 600, k: 1.05, src: 'fraunces@5.3.2/files/fraunces-latin-600-normal' },
+  mono:  { n: 'Mono',       css: "'Space Mono', monospace", w: 700, k: 0.9, src: 'space-mono@5.3.1/files/space-mono-latin-700-normal' },
+  bebas: { n: 'Condensato', css: "'Bebas Neue', sans-serif", w: 400, k: 1.3, src: 'bebas-neue@5.3.1/files/bebas-neue-latin-400-normal' },
+  cav:   { n: 'A mano',     css: "'Caveat', cursive", w: 700, k: 1.3, src: 'caveat@5.3.1/files/caveat-latin-700-normal' },
+  arch:  { n: 'Forte',      css: "'Archivo Black', sans-serif", w: 400, k: 0.95, src: 'archivo-black@5.3.1/files/archivo-black-latin-400-normal' },
+};
+{
+  const css = Object.values(FONTS).filter(f => f.src).map(f => `@font-face{font-family:${f.css.split(',')[0]};font-weight:${f.w};font-display:swap;`
+    + `src:url(https://cdn.jsdelivr.net/npm/@fontsource/${f.src}.woff2) format('woff2')}`).join('\n');
+  document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+}
+const isHex = c => /^#[0-9a-f]{6}$/i.test(c || '');
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+// aspetto di un testo: carattere, allineamento, colore, sfondo pieno o velato
+function textLook(el, l) {
+  const f = FONTS[l.f] || FONTS.app;
+  el.style.fontFamily = f.css;
+  el.style.fontWeight = f.w;
+  el.style.fontSize = (1.75 * f.k) + 'em';
+  el.style.textAlign = { l: 'left', r: 'right' }[l.a] || 'center';
+  const c = isHex(l.c) ? l.c : '#ffffff';
+  const box = l.st === 'box' || l.st === 'soft';
+  // i testi fatti prima avevano un colore solo: lo sfondo, con il testo chiaro o scuro di conseguenza
+  const bg = isHex(l.b) ? l.b : c;
+  const fg = box && !isHex(l.b) ? (darkOn(c) ? '#111111' : '#ffffff') : c;
+  el.classList.toggle('box', box);
+  el.style.color = fg;
+  el.style.background = box ? (l.st === 'soft' ? hexA(bg, 0.55) : bg) : 'transparent';
+}
 const darkOn = hex => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150; };
 function layEl(l, music) {
   const d = document.createElement('div');
   d.className = 'lay lay-' + l.t;
   if (l.t === 'text') {
     d.textContent = l.text || '';
-    const c = /^#[0-9a-f]{6}$/i.test(l.c || '') ? l.c : '#ffffff';
-    if (l.st === 'box') { d.classList.add('box'); d.style.background = c; d.style.color = darkOn(c) ? '#111' : '#fff'; }
-    else d.style.color = c;
+    textLook(d, l);
   } else if (l.t === 'emoji') d.textContent = l.text || '';
   else if (l.t === 'time') d.textContent = l.text || '';
   else if (l.t === 'tag') d.innerHTML = '<i></i><i></i><span></span>', d.querySelector('span').textContent = l.text || 'Ti penso';
@@ -3567,57 +3604,111 @@ function layAdd(l) {
   box.addEventListener('gesturestart', e => e.preventDefault());
 }
 
-/* --- testo sopra la storia --- */
-const ted = { l: null, c: '#ffffff', st: 'plain' };
-$('#ted-colors').replaceChildren(...TXT_COLORS.map(c => {
+/* --- testo sopra la storia: carattere, allineamento, colore del testo e dello sfondo --- */
+const PALETTE = ['#ffffff', '#111111', '#e9675f', '#f5c542', '#f28c28', '#4cd07d', '#2f5d4a', '#4aa3ff', '#3f5f8f', '#b57cf6', '#ff8ac2', '#c9c3b8'];
+// l'ultimo stile usato resta per il testo successivo
+const ted = { l: null, c: '#ffffff', b: '#111111', st: 'plain', a: 'c', f: 'app' };
+function swatches(box, key) {
+  const pick = c => { ted[key] = c; if (key === 'b' && ted.st === 'plain') ted.st = 'box'; tedPaint(); $('#ted-in').focus(); };
+  box.replaceChildren(...PALETTE.map(c => {
+    const b = document.createElement('button');
+    b.style.background = c;
+    b.dataset.c = c;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); pick(c); });
+    return b;
+  }), (() => {
+    // colore a scelta, per avere esattamente quello che serve
+    const l = document.createElement('label');
+    l.className = 'any';
+    l.title = 'Altro colore';
+    const i = document.createElement('input');
+    i.type = 'color';
+    i.oninput = () => { l.style.setProperty('--any', i.value); pick(i.value); };
+    l.append(i);
+    return l;
+  })());
+}
+swatches($('#ted-colors'), 'c');
+swatches($('#ted-bgcolors'), 'b');
+$('#ted-fonts').replaceChildren(...Object.entries(FONTS).map(([k, f]) => {
   const b = document.createElement('button');
-  b.style.background = c;
-  b.onclick = () => { ted.c = c; tedPaint(); $('#ted-in').focus(); };
+  b.textContent = f.n;
+  b.dataset.f = k;
+  b.style.fontFamily = f.css;
+  b.style.fontWeight = f.w;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); ted.f = k; tedPaint(); });
   return b;
 }));
+const ALIGN_SVG = {
+  l: '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M3 5h14M3 10h9M3 15h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  c: '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M3 5h14M5.5 10h9M4 15h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  r: '<svg viewBox="0 0 20 20" width="20" height="20"><path d="M3 5h14M8 10h9M5 15h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+};
 function tedPaint() {
   const t = $('#ted-in');
-  if (ted.st === 'box') { t.style.background = ted.c; t.style.color = darkOn(ted.c) ? '#111' : '#fff'; }
-  else { t.style.background = 'transparent'; t.style.color = ted.c; }
-  $('#ted-style').classList.toggle('on', ted.st === 'box');
-  [...$('#ted-colors').children].forEach((b, k) => b.classList.toggle('on', TXT_COLORS[k] === ted.c));
+  textLook(t, ted);
+  t.style.fontSize = Math.round(28 * (FONTS[ted.f] || FONTS.app).k) + 'px';
+  $('#ted-align').innerHTML = ALIGN_SVG[ted.a] || ALIGN_SVG.c;
+  const sb = $('#ted-style');
+  sb.className = 'ted-btn st-' + ted.st;
+  sb.style.background = ted.st === 'plain' ? '' : ted.st === 'soft' ? hexA(ted.b, 0.55) : ted.b;
+  sb.style.color = ted.st === 'plain' ? '' : ted.c;
+  $('#ted-bgrow').classList.toggle('off', ted.st === 'plain');
+  [...$('#ted-colors').children].forEach(b => b.classList.toggle('on', b.dataset.c === ted.c));
+  [...$('#ted-bgcolors').children].forEach(b => b.classList.toggle('on', b.dataset.c === ted.b));
+  [...$('#ted-fonts').children].forEach(b => b.classList.toggle('on', b.dataset.f === ted.f));
   tedFit();
 }
+// il riquadro si adatta al testo, come sulla storia
 function tedFit() {
-  const t = $('#ted-in');
-  t.style.height = 'auto';
-  t.style.height = t.scrollHeight + 'px';
+  $('#ted-mid').style.justifyContent = { l: 'flex-start', r: 'flex-end' }[ted.a] || 'center';
 }
-$('#ted-in').addEventListener('input', tedFit);
+if ($('#ted-in').contentEditable !== 'plaintext-only') $('#ted-in').contentEditable = 'true';
 function tedOpen(l) {
   stkClose();
   ted.l = l || null;
-  ted.c = l?.c || '#ffffff';
-  ted.st = l?.st || 'plain';
-  $('#ted-in').value = l?.text || '';
+  if (l) {
+    // i testi di prima con un colore solo: quel colore diventa lo sfondo
+    const old = (l.st === 'box' || l.st === 'soft') && !isHex(l.b);
+    Object.assign(ted, {
+      c: old ? (darkOn(l.c || '#ffffff') ? '#111111' : '#ffffff') : (l.c || '#ffffff'),
+      b: old ? (l.c || '#111111') : (l.b || ted.b), st: l.st || 'plain', a: l.a || 'c', f: l.f || 'app',
+    });
+  }
+  $('#ted-in').textContent = l?.text || '';
   $('#ted').hidden = false;
+  $('#st-new').classList.add('editing');
   if (l) [...$('#stn-lays').children].forEach(d => { if (d._l === l) d.style.visibility = 'hidden'; });
   tedPaint();
   // subito, nello stesso tocco: su iPhone la tastiera si apre solo così
-  $('#ted-in').focus();
+  const ed = $('#ted-in');
+  ed.focus();
+  try { const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch { /* niente */ }
 }
 function tedClose(save) {
   if ($('#ted').hidden) return;
-  const text = $('#ted-in').value.trim();
+  const text = $('#ted-in').innerText.replace(/\u00a0/g, ' ').trim().slice(0, 300);
   $('#ted').hidden = true;
+  $('#st-new').classList.remove('editing');
   $('#ted-in').blur();
   if (save) {
+    const look = { c: ted.c, b: ted.b, st: ted.st, a: ted.a, f: ted.f };
     if (ted.l && !text) lay.list = lay.list.filter(x => x !== ted.l);
-    else if (ted.l) Object.assign(ted.l, { text, c: ted.c, st: ted.st });
-    else if (text) lay.list.push({ t: 'text', x: 0.5, y: 0.4, s: 1, r: 0, text, c: ted.c, st: ted.st });
+    else if (ted.l) Object.assign(ted.l, { text }, look);
+    else if (text) lay.list.push({ t: 'text', x: 0.5, y: stn.file || stn.edit?.file_path ? 0.4 : 0.5, s: 1, r: 0, text, ...look });
   }
   ted.l = null;
   layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
 }
-$('#ted-style').onclick = () => { ted.st = ted.st === 'box' ? 'plain' : 'box'; tedPaint(); $('#ted-in').focus(); };
+$('#ted-align').addEventListener('pointerdown', e => { e.preventDefault(); ted.a = { c: 'l', l: 'r', r: 'c' }[ted.a] || 'c'; tedPaint(); });
+$('#ted-style').addEventListener('pointerdown', e => { e.preventDefault(); ted.st = { plain: 'box', box: 'soft', soft: 'plain' }[ted.st] || 'plain'; tedPaint(); });
 $('#ted-ok').onclick = () => tedClose(true);
 $('#ted').addEventListener('pointerdown', e => { if (e.target.id === 'ted' || e.target.classList.contains('ted-mid')) { e.preventDefault(); tedClose(true); } });
 $('#stn-aa').onclick = () => tedOpen(null);
+$('#st-new').addEventListener('click', e => {
+  if (stn.file || stn.edit?.file_path || !$('#ted').hidden || !$('#stk-sheet').hidden) return;
+  if (e.target.id === 'st-new' || e.target.id === 'stn-stage') tedOpen(null);
+});
 
 /* --- sticker --- */
 function stkOpen() {
@@ -3919,7 +4010,8 @@ function stBurst(e) {
   $('#story').append(b);
   setTimeout(() => b.remove(), 1300);
 }
-const stWhat = s => s.kind === 'text' && !s.body ? (s.music ? '♪ ' + (s.music_title || 'Spotify') : 'storia')
+const stFirstText = s => (Array.isArray(s.layers) ? s.layers : []).find(l => l.t === 'text' && l.text)?.text;
+const stWhat = s => s.kind === 'text' && !s.body ? (stFirstText(s) ? '«' + stFirstText(s).slice(0, 60) + '»' : s.music ? '♪ ' + (s.music_title || 'Spotify') : 'storia')
   : s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
   : s.kind === 'video' ? 'video' : 'foto';
 async function stSend(s, body, react) {
@@ -3996,7 +4088,7 @@ $('#st-edit').onclick = async () => {
   if (!s) return;
   const cur = state.stories.get(s.id) || s;
   closeStories();
-  stNew(null);
+  stNew(null, true);
   stn.edit = cur;
   $('#stn-post').textContent = 'Salva';
   const t = $('#stn-text');
@@ -4011,10 +4103,16 @@ $('#st-edit').onclick = async () => {
     if (cur.kind === 'video') { m.autoplay = true; m.loop = true; m.muted = true; m.playsInline = true; }
     m.src = u || '';
     $('#stn-stage').append(m);
-  } else stn.bg = /^#[0-9a-f]{6}$/i.test(cur.bg || '') ? cur.bg : ST_COLORS[0];
+  } else {
+    stn.bg = /^#[0-9a-f]{6}$/i.test(cur.bg || '') ? cur.bg : ST_COLORS[0];
+    t.hidden = true;
+    t.value = '';
+  }
   stn.music = cur.music ? { ref: cur.music, title: cur.music_title || 'Spotify', art: cur.music_art || null } : null;
   $('#stn-mus').classList.toggle('on', !!stn.music);
   lay.list = (Array.isArray(cur.layers) ? cur.layers : []).map(l => ({ ...l, r: l.r || 0, s: l.s || 1 }));
+  // il testo delle storie di prima diventa un blocco modificabile come gli altri
+  if (cur.kind === 'text' && cur.body) lay.list.unshift({ t: 'text', x: 0.5, y: 0.5, s: 1, r: 0, text: cur.body, c: '#ffffff', st: 'plain', a: 'c', f: 'app' });
   if (stn.music && !lay.list.some(l => l.t === 'music'))
     lay.list.push({ t: 'music', x: 0.5, y: cur.kind === 'text' && !cur.body ? 0.42 : 0.3, s: cur.kind === 'text' && !cur.body ? 1.6 : 1, r: 0 });
   layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
