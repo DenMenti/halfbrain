@@ -114,9 +114,10 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="st-music" id="st-music" hidden></div>
   <div class="st-cap" id="st-cap" hidden></div>
   <div class="st-seen" id="st-seen" hidden></div>
-  <div class="st-reacts" id="st-reacts" hidden></div>
+  <div class="st-reacts" id="st-reacts"></div>
+  <div class="st-more" id="st-more" hidden><div class="st-more-card"><div class="st-more-grid" id="st-more-grid"></div></div></div>
   <div class="st-toast" id="st-toast" hidden></div>
-  <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button type="button" id="st-heart" class="heart" aria-label="Mi piace">♥</button><button id="st-send" aria-label="Invia" hidden>↑</button></form>
+  <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button id="st-send" aria-label="Invia" hidden>↑</button></form>
 </div>
 
 <div class="story st-new" id="st-new" hidden>
@@ -3850,7 +3851,7 @@ function closeStories() {
   $('#story').hidden = true;
   $('#st-input').value = '';
   stReplyUi();
-  $('#st-reacts').hidden = true;
+  $('#st-more').hidden = true;
   $('#st-toast').hidden = true;
   st.list = null; st.el = null;
   renderStoryRing();
@@ -3983,9 +3984,26 @@ const stZ = gestures($('#st-stage'), {
 });
 $('#st-stage').addEventListener('contextmenu', e => e.preventDefault());
 $('#st-close').onclick = closeStories;
-// sotto la storia: cuore e reazioni veloci, oppure si scrive una risposta.
+// sotto la storia: le reazioni veloci (e tutte le altre dal "+"), oppure si scrive una risposta.
 // Quello che parte si vede subito sopra la storia, così si sa che è arrivato.
 const ST_REACTS = ['❤️', '😂', '😍', '😮', '😢', '🔥', '👏', '🍸'];
+// tutte le altre, dal "+"
+const ST_MORE = ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💕', '💘', '😍', '🥰', '😘', '😚', '🤗', '🥹',
+  '😂', '🤣', '😅', '😊', '😉', '😏', '😎', '🤩', '😮', '😱', '🤯', '😳', '🥺', '😢', '😭', '😤',
+  '🙈', '🫠', '🤤', '😴', '🤔', '🫶', '👏', '🙌', '👍', '👌', '🤌', '💪', '🔥', '✨', '⭐', '🌙',
+  '☀️', '🌈', '🌹', '🌸', '🍸', '🍷', '🥂', '☕', '🍕', '🎶', '📷', '🎨', '💋', '👀', '💯', '🎉'];
+$('#st-more-grid').replaceChildren(...ST_MORE.map(e => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  b.onclick = () => { stMore(false); stReact(e); };
+  return b;
+}));
+function stMore(on) {
+  $('#st-more').hidden = !on;
+  if (on) stPause(true); else if (!$('#st-input').value && document.activeElement !== $('#st-input')) stPause(false);
+}
+$('#st-more').addEventListener('click', e => { if (e.target.id === 'st-more') stMore(false); });
 $('#st-reacts').replaceChildren(...ST_REACTS.map(e => {
   const b = document.createElement('button');
   b.type = 'button';
@@ -3993,6 +4011,9 @@ $('#st-reacts').replaceChildren(...ST_REACTS.map(e => {
   // pointerdown: la tastiera non si chiude prima del tocco
   b.addEventListener('pointerdown', ev => { ev.preventDefault(); stReact(e); });
   return b;
+}), Object.assign(document.createElement('button'), {
+  type: 'button', className: 'more', textContent: '+', ariaLabel: 'Altre reazioni',
+  onclick: () => stMore(true),
 }));
 function stToast(text, bad) {
   const t = $('#st-toast');
@@ -4035,15 +4056,12 @@ async function stReact(e) {
 function stReplyUi() {
   const has = !!$('#st-input').value.trim();
   $('#st-send').hidden = !has;
-  $('#st-heart').hidden = has;
 }
 $('#st-input').addEventListener('input', stReplyUi);
-$('#st-input').addEventListener('focus', () => { stPause(true); $('#st-reacts').hidden = false; });
+$('#st-input').addEventListener('focus', () => stPause(true));
 $('#st-input').addEventListener('blur', () => {
-  setTimeout(() => { if (document.activeElement !== $('#st-input')) $('#st-reacts').hidden = true; }, 150);
   if (!$('#st-input').value) stPause(false);
 });
-$('#st-heart').addEventListener('pointerdown', e => { e.preventDefault(); stReact('❤️'); });
 $('#st-reply').onsubmit = async e => {
   e.preventDefault();
   const s = st.list?.[st.i];
