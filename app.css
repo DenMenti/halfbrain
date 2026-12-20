@@ -492,7 +492,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .lay{position:absolute;transform-origin:center;white-space:pre-wrap;text-align:center;user-select:none;-webkit-user-select:none;
   will-change:transform}
 .lay.drag{opacity:.92}
-.lay-text{font-size:1.75em;font-weight:700;line-height:1.2;max-width:12em;width:max-content;
+.lay-text{font-size:1.75em;font-weight:700;line-height:1.2;max-width:min(12em,86vw);width:max-content;
   text-shadow:0 1px 6px rgba(0,0,0,.28);word-break:break-word}
 .lay-text.box{padding:.18em .45em;border-radius:.35em;text-shadow:none;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .lay-emoji{font-size:4.2em;line-height:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,.25))}
@@ -519,20 +519,34 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
   background:rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.7);transition:transform .15s,background .15s;pointer-events:none}
 .stn-trash[hidden]{display:none}
 .stn-trash.hot{transform:translateX(-50%) scale(1.25);background:rgba(233,103,95,.9)}
-.ted{position:absolute;inset:0;z-index:8;background:rgba(0,0,0,.55);display:flex;flex-direction:column;
+.ted{position:absolute;inset:0;z-index:8;background:rgba(0,0,0,.62);display:flex;flex-direction:column;
   padding-top:env(safe-area-inset-top)}
 .ted[hidden]{display:none}
-.ted-top{display:flex;align-items:center;gap:10px;padding:10px}
-.ted-style{width:34px;height:34px;border-radius:9px;border:2px solid #fff;color:#fff;font-weight:700;flex:none}
-.ted-style.on{background:#fff;color:#111}
-.ted-colors{flex:1;display:flex;gap:7px;justify-content:center;flex-wrap:wrap}
-.ted-colors button{width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.7);padding:0}
-.ted-colors button.on{transform:scale(1.2);border-color:#fff}
+.ted-top{display:flex;align-items:center;gap:10px;padding:10px 10px 4px}
+.ted-sp{flex:1}
+.ted-btn{width:38px;height:38px;border-radius:10px;border:2px solid rgba(255,255,255,.85);color:#fff;font-weight:800;font-size:17px;
+  display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.ted-btn.st-box,.ted-btn.st-soft{border-color:transparent}
+.ted-fonts{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.ted-fonts::-webkit-scrollbar{display:none}
+.ted-fonts button{flex:none;padding:7px 12px;border-radius:16px;background:rgba(255,255,255,.12);color:#fff;font-size:15px;line-height:1.1}
+.ted-fonts button.on{background:#fff;color:#111}
+.ted-row{display:flex;align-items:center;gap:8px;padding:5px 10px}
+.ted-row>span{width:46px;flex:none;color:rgba(255,255,255,.7);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.ted-row.off{opacity:.45}
+.ted-colors{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:3px 2px}
+.ted-colors::-webkit-scrollbar{display:none}
+.ted-colors button,.ted-colors .any{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,.7);padding:0}
+.ted-colors button.on{transform:scale(1.2);border-color:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.4)}
+.ted-colors .any{position:relative;overflow:hidden;background:var(--any,conic-gradient(#e9675f,#f5c542,#4cd07d,#4aa3ff,#b57cf6,#e9675f))}
+.ted-colors .any input{position:absolute;inset:-6px;width:40px;height:40px;opacity:0;border:0;padding:0}
 .ted .post{background:#fff;color:#111;font-weight:600;padding:7px 12px;border-radius:10px;flex:none}
 .ted-mid{flex:1;display:flex;align-items:center;justify-content:center;padding:0 6%}
-#ted-in{width:100%;max-width:100%;border:0;outline:none;resize:none;text-align:center;font:inherit;font-size:28px;font-weight:700;
-  line-height:1.2;padding:.18em .45em;border-radius:.35em;overflow:hidden}
-#ted-in::placeholder{color:rgba(255,255,255,.55)}
+#ted-in{display:inline-block;min-width:1.2em;max-width:100%;outline:none;white-space:pre-wrap;word-break:break-word;
+  font-size:28px;line-height:1.2;padding:.18em .45em;border-radius:.35em;caret-color:currentColor;-webkit-user-select:text;user-select:text}
+#ted-in:empty::before{content:attr(data-ph);opacity:.55}
+.st-new.editing .st-top,.st-new.editing .stn-tools{visibility:hidden}
+
 .stk-sheet{position:absolute;inset:0;z-index:8;background:rgba(0,0,0,.35);display:flex;align-items:flex-end}
 .stk-sheet[hidden]{display:none}
 .stk-card{width:100%;max-height:62vh;overflow:auto;background:rgba(28,26,32,.96);border-radius:18px 18px 0 0;
