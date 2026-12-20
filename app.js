@@ -86,7 +86,10 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="arc-when" id="arc-when" hidden></div>
     <div class="arc-empty" id="arc-empty" hidden>Archivio vuoto.</div>
   </main>
-  <footer class="arc-foot"><span id="arc-count"></span><button id="b-arc-clear">Svuota archivio</button></footer>
+  <footer class="arc-foot">
+    <span id="arc-count"></span><button id="b-arc-sel">Seleziona</button>
+    <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Seleziona tutti</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
+  </footer>
 </section>
 
 <div class="viewer" id="viewer" hidden>
@@ -1713,7 +1716,7 @@ $('#b-panic').onclick = () => {
    Ogni messaggio visto qui viene copiato in locale (IndexedDB), file compresi:
    quando sul server sparisce dopo le tre ore, qui resta. "Archivia" lo segna tra i salvati.
    Si apre tenendo premuto il logo in alto. L'altra metà non lo vede. */
-const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', tab: 'chat', urls: [], lp: false };
+const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', tab: 'chat', urls: [], lp: false, sel: null };
 // foto, video e documenti non salvati restano sul telefono 90 giorni, poi si liberano da soli (il testo resta)
 const ARC_KEEP_MS = 90 * 864e5;
 const arcLeft = r => ARC_KEEP_MS - (Date.now() - Date.parse(r.created_at));
@@ -1854,6 +1857,7 @@ async function openArchive() {
   $('#menu').hidden = true;
   closeSheet();
   input.blur();
+  arc.sel = null;
   show('s-archive');
   await renderArchive();
 }
@@ -1887,7 +1891,7 @@ async function renderArchive() {
     chat: arc.filter === 'saved' ? 'Nessun messaggio salvato.' : 'Archivio vuoto.',
     media: 'Nessuna foto o video.', file: 'Nessun documento.', link: 'Nessun link.',
   }[arc.tab];
-  if (arc.tab !== 'chat') return arcRenderTab(box, shown);
+  if (arc.tab !== 'chat') { arcRenderTab(box, shown); return arcSelPaint(); }
   let day = '';
   for (const r of shown) {
     const d = new Date(r.created_at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -1901,6 +1905,7 @@ async function renderArchive() {
     box.append(arcItem(r));
   }
   box.scrollTop = box.scrollHeight;
+  arcSelPaint();
 }
 function arcItem(r) {
   const el = document.createElement('div');
@@ -2163,20 +2168,73 @@ $('#arc-all').onclick = () => { arc.filter = 'all'; renderArchive(); };
 document.querySelectorAll('#arc-tabs button').forEach(b => { b.onclick = () => { arc.tab = b.dataset.t; renderArchive(); }; });
 $('#arc-saved').onclick = () => { arc.filter = 'saved'; renderArchive(); };
 $('#b-arc-back').onclick = () => openChat();
-$('#b-arc-clear').onclick = async () => {
-  if (!confirm('Svuotare l\'archivio su questo dispositivo?\nNon si può annullare.')) return;
-  try {
-    await arcReq('readwrite', st => st.clear());
-    arc.saved.clear();
-    // i messaggi ancora sul server non si ricopiano: restano fuori finché non ne arrivano di nuovi
-    renderArchive();
-  } catch (e) { console.error(e); note('Non riuscito'); }
+/* ---------- archivio: selezione multipla ed eliminazione ---------- */
+const selKey = el => el.dataset.jump || el.dataset.id;
+function arcSelPaint() {
+  const on = !!arc.sel;
+  $('#s-archive').classList.toggle('selecting', on);
+  if (!on) return;
+  $$sel().forEach(el => el.classList.toggle('sel', arc.sel.has(selKey(el))));
+  const n = arc.sel.size;
+  $('#b-sel-del').disabled = !n;
+  $('#b-sel-del').textContent = n ? `Elimina (${n})` : 'Elimina';
+  const all = $$sel().length && [...new Set($$sel().map(selKey))].every(id => arc.sel.has(id));
+  $('#b-sel-all').textContent = all ? 'Deseleziona tutti' : 'Seleziona tutti';
+}
+const $$sel = () => [...document.querySelectorAll('#arc-list [data-jump], #arc-list .msg[data-id]')];
+function arcSelMode(on) {
+  arc.sel = on ? new Set() : null;
+  document.querySelectorAll('#arc-list .sel').forEach(el => el.classList.remove('sel'));
+  arcSelPaint();
+}
+$('#b-arc-sel').onclick = () => arcSelMode(true);
+$('#b-sel-cancel').onclick = () => arcSelMode(false);
+$('#b-sel-all').onclick = () => {
+  const ids = [...new Set($$sel().map(selKey))];
+  const all = ids.length && ids.every(id => arc.sel.has(id));
+  ids.forEach(id => all ? arc.sel.delete(id) : arc.sel.add(id));
+  arcSelPaint();
 };
+$('#b-sel-del').onclick = async () => {
+  const ids = [...arc.sel];
+  if (!ids.length) return;
+  const savedN = ids.filter(id => arc.saved.has(id)).length;
+  const what = ids.length === 1 ? '1 elemento' : `${ids.length} elementi`;
+  if (!confirm(`Eliminare ${what} dall'archivio su questo dispositivo?`
+    + (savedN ? `\n${savedN === 1 ? 'Uno è tra i salvati.' : savedN + ' sono tra i salvati.'}` : '')
+    + '\nNon si può annullare.')) return;
+  try {
+    await arcReq('readwrite', st => { ids.forEach(id => st.delete(id)); });
+    // arc.ids resta: così un messaggio ancora sul server non torna nell'archivio
+    ids.forEach(id => arc.saved.delete(id));
+    navigator.vibrate?.(15);
+    note(ids.length === 1 ? 'Eliminato' : `Eliminati ${ids.length} elementi`);
+  } catch (e) { console.error(e); note('Eliminazione non riuscita'); }
+  arc.sel = new Set();
+  renderArchive();
+};
+// in modalità selezione un tocco seleziona o toglie, invece di aprire
+$('#arc-list').addEventListener('click', e => {
+  if (!arc.sel) return;
+  const el = e.target.closest('[data-jump], .msg[data-id]');
+  if (!el) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = selKey(el);
+  if (arc.sel.has(id)) arc.sel.delete(id); else arc.sel.add(id);
+  navigator.vibrate?.(6);
+  arcSelPaint();
+}, true);
+// cambiando scheda o filtro la selezione riparte da zero
+document.querySelectorAll('#arc-tabs button, #arc-all, #arc-saved').forEach(b =>
+  b.addEventListener('click', () => { if (arc.sel) arc.sel = new Set(); }, true));
+$('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive').classList.remove('selecting'); }, true);
+
 // tieni premuto un messaggio dell'archivio per eliminarlo (con conferma)
 {
   let t = null, start = null;
   const box = $('#arc-list');
   box.addEventListener('pointerdown', e => {
+    if (arc.sel) return;
     const j = e.target.closest('[data-jump]');
     if (j && !e.isPrimary) { clearTimeout(t); t = null; return; }
     if (j) {
