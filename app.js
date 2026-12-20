@@ -159,11 +159,11 @@ document.body.insertAdjacentHTML('afterbegin', `
     </div>
   </header>
   <div class="menu" id="menu" hidden>
-    <button id="b-nudge">Manda un pensiero</button>
+    <button id="b-nudge">Ti penso</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
-    <button id="b-lock">Doppio blocco con Face ID</button>
+    <button id="b-lock">Face ID: off</button>
     <button id="b-refresh">Aggiorna</button>
     <button class="danger" id="b-split">Dividi il cervello</button>
   </div>
@@ -1357,7 +1357,7 @@ const lock = { ok: false, fromFake: false };
 function lockId() { try { return localStorage.getItem('hb-lock') || ''; } catch { return ''; } }
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
-function lockLabel() { $('#b-lock').textContent = lockId() ? 'Doppio blocco Face ID: attivo' : 'Doppio blocco con Face ID'; }
+function lockLabel() { $('#b-lock').textContent = lockId() ? 'Face ID: on' : 'Face ID: off'; }
 async function faceCheck() {
   const id = lockId();
   if (!id) return true;
