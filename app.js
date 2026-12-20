@@ -545,6 +545,11 @@ function onMsg(p) {
   if (isCleared(p.new)) return;
   if (p.eventType === 'INSERT' && p.new.nudge && !isMine(p.new) && !state.messages.has(p.new.id)) feelNudge();
   if (p.eventType === 'INSERT' && !isMine(p.new) && state.otherTyping) setTyping(false);
+  if (p.eventType === 'UPDATE' && p.new.once && !state.disguised) {
+    const was = state.messages.get(p.new.id);
+    if (isMine(p.new) && p.new.replay_req_at && !was?.replay_req_at) { navigator.vibrate?.([40, 60, 40]); note('Chiede di rivedere l\'istantanea'); }
+    if (!isMine(p.new) && (p.new.replays || 0) > (was?.replays || 0)) { navigator.vibrate?.(30); note('Puoi rivedere l\'istantanea'); }
+  }
   state.messages.set(p.new.id, p.new);
   archive(p.new);
   if (p.new.edited_at) arcEdited(p.new);
@@ -808,11 +813,18 @@ function buildMsg(m) {
     return el;
   }
   if (m.once) {
-    const b = document.createElement('button');
+    const b = document.createElement('div');
     b.className = 'once-card';
+    b.setAttribute('role', 'button');
     b.innerHTML = '<span class="ic"></span><span class="tx"></span>';
-    b.onclick = () => { const cur = state.messages.get(m.id); if (cur) openOnce(cur); };
-    el.append(b);
+    b.onclick = () => { const cur = state.messages.get(m.id); if (cur) onceTap(cur); };
+    const acts = document.createElement('div');
+    acts.className = 'once-acts';
+    acts.hidden = true;
+    acts.innerHTML = '<button class="ok">Concedi</button><button class="no">No</button>';
+    acts.querySelector('.ok').onclick = e => { e.stopPropagation(); replayAnswer(m.id, true); };
+    acts.querySelector('.no').onclick = e => { e.stopPropagation(); replayAnswer(m.id, false); };
+    el.append(b, acts);
   } else if (m.file_path && (m.file_type || '').startsWith('audio/')) {
     el.append(voiceEl(m));
   } else if (m.file_path) {
@@ -1440,11 +1452,35 @@ function closePick() { $('#pick').hidden = true; }
 $('#pick').addEventListener('click', e => { if (e.target.id === 'pick') closePick(); });
 
 /* ---------- istantanee: si aprono una volta sola ---------- */
-$('#b-once').onclick = () => pickMenu('Istantanea · si apre una volta sola', [
-  ['Scatta ora', () => $('#once-cam').click()],
-  ['Scegli dalla galleria', () => $('#once-lib').click()],
-  ['Annulla', null, 'dim'],
-]);
+$('#b-once').onclick = () => {
+  const n = replayable().length;
+  pickMenu('Istantanea · si apre una volta sola', [
+    ['Scatta ora', () => $('#once-cam').click()],
+    ['Scegli dalla galleria', () => $('#once-lib').click()],
+    ...(n ? [[`Rivedi un'istantanea ricevuta (${n})`, replayMenu]] : []),
+    ['Annulla', null, 'dim'],
+  ]);
+};
+// istantanee ricevute nelle ultime 24 ore che si possono chiedere di rivedere
+const replayable = () => [...state.messages.values()]
+  .filter(m => m.once && !isMine(m) && m.file_path && Date.now() - Date.parse(m.created_at) < 864e5
+    && (m.opened_at || m.replays))
+  .sort((a, b) => b.created_at.localeCompare(a.created_at));
+function replayMenu() {
+  const list = replayable();
+  if (!list.length) return note('Nessuna istantanea delle ultime 24 ore');
+  pickMenu('Quale vuoi rivedere? · serve il permesso', [
+    ...list.map(m => {
+      const ft = m.file_type || '';
+      const what = ft.startsWith('video/') ? 'Video' : ft.startsWith('audio/') ? 'Vocale' : 'Foto';
+      const base = `${what} delle ${fmtTime(m.created_at)}`;
+      if (!m.opened_at) return [`${base} · puoi rivederla ora`, () => openOnce(m), 'go'];
+      if (m.replay_req_at) return [`${base} · richiesta in attesa`, () => note('Richiesta già mandata, aspetta la risposta'), 'dim'];
+      return [`${base} · chiedi di rivederla`, () => askReplay(m)];
+    }),
+    ['Annulla', null, 'dim'],
+  ]);
+}
 ['#once-cam', '#once-lib'].forEach(sel => {
   $(sel).onchange = () => {
     const f = $(sel).files[0];
@@ -1466,21 +1502,56 @@ function updateOnce(el, m) {
   if (!b) return;
   const ft = m.file_type || '';
   const what = ft.startsWith('video/') ? 'video' : ft.startsWith('audio/') ? 'vocale' : 'foto';
-  let tx, live = false;
-  if (isMine(m)) tx = m.opened_at ? `Istantanea vista alle ${fmtTime(m.opened_at)}` : `Istantanea · ${what} inviata`;
-  else if (m.opened_at) tx = 'Istantanea aperta';
-  else { tx = `Istantanea · tocca per vedere`; live = true; }
+  const again = m.replays ? ` · rivista ${m.replays === 1 ? '1 volta' : m.replays + ' volte'}` : '';
+  let tx, live = false, ask = false, asking = false;
+  if (isMine(m)) {
+    if (m.replay_req_at) { tx = 'Chiede di rivedere l\'istantanea'; asking = true; }
+    else if (m.opened_at) tx = `Istantanea vista alle ${fmtTime(m.opened_at)}${again}`;
+    else tx = m.replays ? 'Concessa · non l\'ha ancora rivista' : `Istantanea · ${what} inviata`;
+  } else if (!m.opened_at) { tx = m.replays ? 'Istantanea · puoi rivederla una volta' : 'Istantanea · tocca per vedere'; live = true; }
+  else if (m.replay_req_at) tx = 'Richiesta inviata · in attesa';
+  else { tx = 'Istantanea aperta · tocca per chiedere di rivederla'; ask = true; }
   b.classList.toggle('live', live);
-  b.disabled = !live;
-  b.querySelector('.ic').textContent = live ? '◉' : '○';
+  b.classList.toggle('ask', ask);
+  b.classList.toggle('asking', asking);
+  b.classList.toggle('off', !live && !ask);
+  b.querySelector('.ic').textContent = live ? '◉' : asking ? '◎' : '○';
   b.querySelector('.tx').textContent = tx;
+  const acts = el.querySelector('.once-acts');
+  if (acts) acts.hidden = !asking;
+}
+function onceTap(m) {
+  if (isMine(m)) return;
+  if (!m.opened_at) return openOnce(m);
+  if (!m.replay_req_at) return askReplay(m);
+}
+async function askReplay(m) {
+  try {
+    await ensureAuth();
+    const { data, error } = await sb.rpc('ask_replay', { p_id: m.id });
+    if (error) throw error;
+    state.messages.set(data.id, data);
+    renderMessages();
+    navigator.vibrate?.(12);
+    note('Richiesta mandata');
+  } catch (e) { console.error(e); note('Richiesta non riuscita: ' + errIt(e)); }
+}
+async function replayAnswer(id, yes) {
+  try {
+    await ensureAuth();
+    const { data, error } = await sb.rpc(yes ? 'grant_replay' : 'deny_replay', { p_id: id });
+    if (error) throw error;
+    state.messages.set(data.id, data);
+    renderMessages();
+    note(yes ? 'Concesso: può rivederla una volta' : 'Richiesta rifiutata');
+  } catch (e) { console.error(e); note('Risposta non riuscita: ' + errIt(e)); }
 }
 async function openOnce(m) {
   if (isMine(m) || m.opened_at || !m.file_path) return;
   const b = state.nodes.get(m.id)?.querySelector('.once-card');
-  if (b) { b.disabled = true; b.querySelector('.tx').textContent = 'Apertura…'; }
+  if (b) { b.classList.add('off'); b.querySelector('.tx').textContent = 'Apertura…'; }
   try {
-    // prima si scarica in memoria, poi si segna come aperta: il file sul server sparisce subito dopo
+    // prima si scarica in memoria, poi si segna come aperta
     const { data: u, error: ue } = await sb.storage.from('files').createSignedUrl(m.file_path, 60);
     if (ue) throw ue;
     const blob = await (await fetch(u.signedUrl)).blob();
@@ -1488,7 +1559,6 @@ async function openOnce(m) {
     if (error) throw error;
     state.messages.set(data.id, data);
     renderMessages();
-    cleanup().catch(console.error);
     const url = URL.createObjectURL(blob);
     const vid = /^(video|audio)\//.test(m.file_type || '');
     let saved = false;
