@@ -126,6 +126,19 @@ document.body.insertAdjacentHTML('afterbegin', `
 <input type="file" id="st-file" accept="image/*,video/*" hidden>
 <input type="file" id="st-cam" accept="image/*,video/*" capture="environment" hidden>
 
+<div class="askpop" id="askpop" hidden>
+  <div class="askpop-card">
+    <div class="askpop-ic">◎</div>
+    <p id="askpop-tx"></p>
+    <small id="askpop-sub"></small>
+    <div class="askpop-acts">
+      <button class="ok" id="askpop-ok">Concedi</button>
+      <button id="askpop-no">No</button>
+    </div>
+    <button class="askpop-later" id="askpop-later">Più tardi</button>
+  </div>
+</div>
+
 <div class="lock" id="lock" hidden>
   <svg class="logo whole" width="64" height="64" viewBox="0 0 100 100">${HALVES(true, true)}</svg>
   <p>halfbrain è bloccata</p>
@@ -547,7 +560,11 @@ function onMsg(p) {
   if (p.eventType === 'INSERT' && !isMine(p.new) && state.otherTyping) setTyping(false);
   if (p.eventType === 'UPDATE' && p.new.once && !state.disguised) {
     const was = state.messages.get(p.new.id);
-    if (isMine(p.new) && p.new.replay_req_at && !was?.replay_req_at) { navigator.vibrate?.([40, 60, 40]); note('Chiede di rivedere l\'istantanea'); }
+    if (isMine(p.new) && p.new.replay_req_at && p.new.replay_req_at !== was?.replay_req_at) {
+      navigator.vibrate?.([40, 60, 40]);
+      state.messages.set(p.new.id, p.new);
+      showAskPop(p.new);
+    }
     if (!isMine(p.new) && (p.new.replays || 0) > (was?.replays || 0)) { navigator.vibrate?.(30); note('Puoi rivedere l\'istantanea'); }
   }
   state.messages.set(p.new.id, p.new);
@@ -1384,7 +1401,7 @@ function showLock() {
 async function tryUnlock() {
   $('#lock-err').textContent = '';
   try {
-    if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); }
+    if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); setTimeout(nextAskPop, 400); }
   } catch (e) {
     console.error(e);
     $('#lock-err').textContent = e?.name === 'NotAllowedError' ? 'Annullato. Riprova o usa la password.' : 'Face ID non disponibile: usa la password.';
@@ -1481,7 +1498,7 @@ function replayMenu() {
       const what = ft.startsWith('video/') ? 'Video' : ft.startsWith('audio/') ? 'Vocale' : 'Foto';
       const base = `${what} delle ${fmtTime(m.created_at)}`;
       if (!m.opened_at) return [`${base} · puoi rivederla ora`, () => openOnce(m), 'go'];
-      if (m.replay_req_at) return [`${base} · richiesta in attesa`, () => note('Richiesta già mandata, aspetta la risposta'), 'dim'];
+      if (m.replay_req_at) return [`${base} · in attesa · chiedi ancora`, () => askReplay(m)];
       return [`${base} · chiedi di rivederla`, () => askReplay(m)];
     }),
     ['Annulla', null, 'dim'],
@@ -1511,11 +1528,11 @@ function updateOnce(el, m) {
   const again = m.replays ? ` · rivista ${m.replays === 1 ? '1 volta' : m.replays + ' volte'}` : '';
   let tx, live = false, ask = false, asking = false;
   if (isMine(m)) {
-    if (m.replay_req_at) { tx = 'Chiede di rivedere l\'istantanea'; asking = true; }
+    if (m.replay_req_at) { tx = `Chiede di rivedere l'istantanea${m.replay_asks > 1 ? ` · ${m.replay_asks}ª volta` : ''}`; asking = true; }
     else if (m.opened_at) tx = `Istantanea vista alle ${fmtTime(m.opened_at)}${again}`;
     else tx = m.replays ? 'Concessa · non l\'ha ancora rivista' : `Istantanea · ${what} inviata`;
   } else if (!m.opened_at) { tx = m.replays ? 'Istantanea · puoi rivederla una volta' : 'Istantanea · tocca per vedere'; live = true; }
-  else if (m.replay_req_at) tx = 'Richiesta inviata · in attesa';
+  else if (m.replay_req_at) { tx = `Richiesta inviata${m.replay_asks > 1 ? ` (${m.replay_asks})` : ''} · tocca per insistere`; ask = true; }
   else { tx = 'Istantanea aperta · tocca per chiedere di rivederla'; ask = true; }
   b.classList.toggle('live', live);
   b.classList.toggle('ask', ask);
@@ -1527,11 +1544,14 @@ function updateOnce(el, m) {
   if (acts) acts.hidden = !asking;
 }
 function onceTap(m) {
-  if (isMine(m)) return;
+  if (isMine(m)) return m.replay_req_at && showAskPop(m);
   if (!m.opened_at) return openOnce(m);
-  if (!m.replay_req_at) return askReplay(m);
+  return askReplay(m);
 }
+let lastAsk = 0;
 async function askReplay(m) {
+  if (Date.now() - lastAsk < 1500) return;
+  lastAsk = Date.now();
   try {
     await ensureAuth();
     const { data, error } = await sb.rpc('ask_replay', { p_id: m.id });
@@ -1539,7 +1559,7 @@ async function askReplay(m) {
     state.messages.set(data.id, data);
     renderMessages();
     navigator.vibrate?.(12);
-    note('Richiesta mandata');
+    note(data.replay_asks > 1 ? `Richiesta mandata di nuovo (${data.replay_asks})` : 'Richiesta mandata');
   } catch (e) { console.error(e); note('Richiesta non riuscita: ' + errIt(e)); }
 }
 async function replayAnswer(id, yes) {
@@ -1551,7 +1571,31 @@ async function replayAnswer(id, yes) {
     renderMessages();
     note(yes ? 'Concesso: può rivederla una volta' : 'Richiesta rifiutata');
   } catch (e) { console.error(e); note('Risposta non riuscita: ' + errIt(e)); }
+  nextAskPop();
 }
+/* --- popup: l'altra metà chiede di rivedere un'istantanea --- */
+let askPopId = null;
+function showAskPop(m) {
+  if (state.disguised || !$('#s-chat').classList.contains('active')) return;
+  askPopId = m.id;
+  const ft = m.file_type || '';
+  const what = ft.startsWith('video/') ? 'il video' : ft.startsWith('audio/') ? 'il vocale' : 'la foto';
+  $('#askpop-tx').textContent = `${state.names.other || "L'altra metà"} vuole rivedere ${what} delle ${fmtTime(m.created_at)}`;
+  $('#askpop-sub').textContent = m.replay_asks > 1 ? `Te lo chiede per la ${m.replay_asks}ª volta` : 'Istantanea · potrà vederla una volta sola';
+  $('#askpop').hidden = false;
+  $('#askpop .askpop-card').classList.remove('shake'); void $('#askpop').offsetWidth;
+  if (m.replay_asks > 1) $('#askpop .askpop-card').classList.add('shake');
+  input.blur();
+}
+function closeAskPop() { $('#askpop').hidden = true; askPopId = null; }
+// le richieste ancora in attesa, una dopo l'altra
+function nextAskPop() {
+  const m = [...state.messages.values()].find(x => x.once && isMine(x) && x.replay_req_at && x.id !== askPopId);
+  if (m) showAskPop(m); else closeAskPop();
+}
+$('#askpop-ok').onclick = () => { const id = askPopId; closeAskPop(); if (id) replayAnswer(id, true); };
+$('#askpop-no').onclick = () => { const id = askPopId; closeAskPop(); if (id) replayAnswer(id, false); };
+$('#askpop-later').onclick = closeAskPop;
 async function openOnce(m) {
   if (isMine(m) || m.opened_at || !m.file_path) return;
   const b = state.nodes.get(m.id)?.querySelector('.once-card');
@@ -1910,6 +1954,7 @@ function openChat() {
   renderHeader();
   renderMessages(true);
   markRead();
+  if (!lockId() || $('#lock').hidden) setTimeout(nextAskPop, 600);
 }
 
 /* ---------- schermata finta: Sync Agent ----------
@@ -2242,6 +2287,7 @@ function stopFake() {
 
 function showFake() {
   $('#lock').hidden = true;
+  closeAskPop();
   closeViewer();
   closeStories();
   stnClose();
