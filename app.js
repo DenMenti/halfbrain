@@ -105,10 +105,12 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="st-top">
     <div class="st-who"><b id="st-who"></b><span id="st-when"></span></div>
     <button id="st-save">Salva</button>
+    <button id="st-edit" aria-label="Modifica">✎</button>
     <button id="st-del" class="danger">Elimina</button>
     <button id="st-close" aria-label="Chiudi">✕</button>
   </div>
   <div class="st-stage" id="st-stage"></div>
+  <div class="st-lays" id="st-lays"></div>
   <div class="st-music" id="st-music" hidden></div>
   <div class="st-cap" id="st-cap" hidden></div>
   <div class="st-seen" id="st-seen" hidden></div>
@@ -121,11 +123,26 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="st-colors" id="stn-colors"></div>
     <button id="stn-post" class="post">Pubblica</button>
   </div>
-  <button id="stn-mus" class="st-musadd">♪ Aggiungi musica</button>
+  <div class="stn-tools">
+    <button id="stn-aa" aria-label="Testo">Aa</button>
+    <button id="stn-stk" aria-label="Sticker">☺</button>
+    <button id="stn-mus" aria-label="Musica">♪</button>
+  </div>
   <div class="st-stage" id="stn-stage"></div>
+  <div class="st-lays edit" id="stn-lays"></div>
   <div class="st-hint" id="stn-hint" hidden>Due dita per ingrandire · un dito per spostare</div>
-  <div class="st-mchip" id="stn-mchip" hidden><img alt=""><span></span><button aria-label="Togli la musica">✕</button></div>
+  <div class="stn-trash" id="stn-trash" hidden>🗑</div>
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
+  <div class="ted" id="ted" hidden>
+    <div class="ted-top"><button id="ted-style" class="ted-style" aria-label="Stile del testo">A</button><div class="ted-colors" id="ted-colors"></div><button id="ted-ok" class="post">Fatto</button></div>
+    <div class="ted-mid"><textarea id="ted-in" maxlength="200" rows="1" placeholder="Scrivi…"></textarea></div>
+  </div>
+  <div class="stk-sheet" id="stk-sheet" hidden>
+    <div class="stk-card">
+      <div class="stk-special" id="stk-special"></div>
+      <div class="stk-grid" id="stk-grid"></div>
+    </div>
+  </div>
 </div>
 <input type="file" id="st-file" accept="image/*,video/*" hidden>
 
@@ -3280,12 +3297,14 @@ $('#stn-colors').replaceChildren(...ST_COLORS.map(c => {
   return b;
 }));
 function stnPaint() {
-  $('#st-new').style.background = stn.file ? '#000' : stn.bg;
+  $('#st-new').style.background = stn.file || stn.edit?.file_path ? '#000' : stn.bg;
   [...$('#stn-colors').children].forEach(b => b.classList.toggle('on', b.style.background && stn.bg === rgbHex(b.style.background)));
 }
 const rgbHex = c => '#' + (c.match(/\d+/g) || []).slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('');
 function stNew(file) {
   $('#menu').hidden = true;
+  stn.edit = null;
+  $('#stn-post').textContent = 'Pubblica';
   stn.file = file;
   if (stn.url) URL.revokeObjectURL(stn.url);
   stn.url = file ? URL.createObjectURL(file) : null;
@@ -3317,20 +3336,244 @@ function stNew(file) {
   const t = $('#stn-text');
   t.value = '';
   t.placeholder = file ? 'Aggiungi una didascalia…' : 'Scrivi…';
+  lay.list = [];
   stnMusic(null);
   stnPaint();
   $('#st-new').hidden = false;
   input.blur();
-  if (!file) setTimeout(() => t.focus(), 50);
+  if (!file) setTimeout(() => { if (!stn.edit) t.focus(); }, 50);
 }
 function stnClose() {
   $('#st-new').hidden = true;
   $('#stn-stage').replaceChildren();
   if (stn.url) URL.revokeObjectURL(stn.url);
-  stn.url = null; stn.file = null; stn.img = null;
+  stn.url = null; stn.file = null; stn.img = null; stn.edit = null;
+  lay.list = [];
   stnMusic(null);
+  tedClose(false);
+  stkClose();
 }
 $('#stn-cancel').onclick = stnClose;
+
+/* --- livelli sopra la storia: testo, sticker, musica ---
+   x e y sono frazioni dello schermo, s la grandezza, r la rotazione in radianti.
+   Le misure interne sono in "em" e l'em segue la larghezza dello schermo:
+   la storia appare uguale su telefoni diversi. */
+const lay = { list: [], act: null, pts: new Map(), g: null, moved: false };
+const TXT_COLORS = ['#ffffff', '#111111', '#e9675f', '#f5c542', '#4cd07d', '#4aa3ff', '#b57cf6', '#ff8ac2'];
+const STK_EMOJI = ['😍', '😂', '🥹', '😘', '🥰', '😎', '🤔', '😴', '🙈', '🤍', '❤️', '🔥', '✨', '🌙', '☀️', '🌧️',
+  '🍸', '🍷', '☕', '🍕', '🎶', '📷', '🎨', '🚗', '🏠', '🌊', '🌹', '🍂', '🎄', '🎁', '👀', '💋'];
+const layPack = l => {
+  const o = { t: l.t, x: +l.x.toFixed(4), y: +l.y.toFixed(4), s: +l.s.toFixed(3), r: +l.r.toFixed(3) };
+  if (l.text != null) o.text = String(l.text).slice(0, 200);
+  if (l.c) o.c = l.c;
+  if (l.st) o.st = l.st;
+  return o;
+};
+const darkOn = hex => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150; };
+function layEl(l, music) {
+  const d = document.createElement('div');
+  d.className = 'lay lay-' + l.t;
+  if (l.t === 'text') {
+    d.textContent = l.text || '';
+    const c = /^#[0-9a-f]{6}$/i.test(l.c || '') ? l.c : '#ffffff';
+    if (l.st === 'box') { d.classList.add('box'); d.style.background = c; d.style.color = darkOn(c) ? '#111' : '#fff'; }
+    else d.style.color = c;
+  } else if (l.t === 'emoji') d.textContent = l.text || '';
+  else if (l.t === 'time') d.textContent = l.text || '';
+  else if (l.t === 'tag') d.innerHTML = '<i></i><i></i><span></span>', d.querySelector('span').textContent = l.text || 'Ti penso';
+  else if (l.t === 'music') {
+    d.innerHTML = '<div class="stk-art"><img alt=""></div><span class="stk-t"></span>';
+    const img = d.querySelector('img');
+    if (music?.art) img.src = music.art; else { img.remove(); d.classList.add('noart'); }
+    d.querySelector('.stk-t').textContent = music?.title || 'Spotify';
+  }
+  return d;
+}
+function layPlace(d, l) {
+  d.style.left = (l.x * 100) + '%';
+  d.style.top = (l.y * 100) + '%';
+  d.style.transform = `translate(-50%, -50%) rotate(${l.r || 0}rad) scale(${l.s || 1})`;
+}
+// disegna i livelli in un contenitore; edit = si possono toccare
+function layRender(box, list, music, edit) {
+  box.style.fontSize = (box.clientWidth || innerWidth) / 375 * 16 + 'px';
+  box.replaceChildren(...list.filter(l => l.t !== 'music' || music).map(l => {
+    const d = layEl(l, music);
+    d._l = l;
+    layPlace(d, l);
+    return d;
+  }));
+}
+function layAdd(l) {
+  lay.list.push(l);
+  layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
+  $('#stn-hint').hidden = true;
+}
+{
+  const box = $('#stn-lays'), trash = $('#stn-trash');
+  const rect = () => $('#stn-stage').getBoundingClientRect();
+  const begin = () => {
+    const p = [...lay.pts.values()], l = lay.act;
+    if (p.length === 1) lay.g = { x: p[0].x, y: p[0].y, lx: l.x, ly: l.y };
+    else {
+      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
+      lay.g = { d, a, s: l.s, r: l.r || 0, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, lx: l.x, ly: l.y };
+    }
+  };
+  const add = (e, el) => {
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    lay.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (lay.pts.size <= 2) begin();
+  };
+  box.addEventListener('pointerdown', e => {
+    const d = e.target.closest('.lay');
+    if (!d || lay.act) return;
+    e.stopPropagation();
+    lay.act = d._l; lay.el = d; lay.moved = false;
+    // l'ultimo toccato va sopra gli altri
+    lay.list = lay.list.filter(x => x !== d._l).concat(d._l);
+    box.append(d);
+    d.classList.add('drag');
+    add(e, d);
+  });
+  // con un dito già su un livello, il secondo dito ovunque lo ingrandisce e lo ruota
+  $('#st-new').addEventListener('pointerdown', e => {
+    if (!lay.act || lay.el.contains(e.target) || !$('#ted').hidden) return;
+    e.stopPropagation(); e.preventDefault();
+    add(e, lay.el);
+  }, true);
+  const move = e => {
+    if (!lay.pts.has(e.pointerId)) return;
+    lay.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...lay.pts.values()], l = lay.act, g = lay.g, r = rect();
+    if (p.length >= 2 && g.d) {
+      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
+      l.s = Math.max(0.3, Math.min(6, g.s * d / g.d));
+      l.r = g.r + (a - g.a);
+      l.x = g.lx + ((p[0].x + p[1].x) / 2 - g.mx) / r.width;
+      l.y = g.ly + ((p[0].y + p[1].y) / 2 - g.my) / r.height;
+      lay.moved = true;
+    } else if (p.length === 1 && g.x !== undefined) {
+      const dx = p[0].x - g.x, dy = p[0].y - g.y;
+      if (Math.hypot(dx, dy) > 6) lay.moved = true;
+      if (!lay.moved) return;
+      l.x = g.lx + dx / r.width; l.y = g.ly + dy / r.height;
+      // il cestino compare mentre si trascina e si accende quando ci si passa sopra
+      trash.hidden = false;
+      const t = trash.getBoundingClientRect();
+      trash.classList.toggle('hot', Math.hypot(p[0].x - (t.left + t.width / 2), p[0].y - (t.top + t.height / 2)) < 50);
+    }
+    l.x = Math.max(0.02, Math.min(0.98, l.x));
+    l.y = Math.max(0.02, Math.min(0.98, l.y));
+    layPlace(lay.el, l);
+  };
+  const end = e => {
+    if (!lay.pts.delete(e.pointerId)) return;
+    if (lay.pts.size) return begin();
+    const l = lay.act, d = lay.el, drop = trash.classList.contains('hot');
+    d.classList.remove('drag');
+    trash.hidden = true; trash.classList.remove('hot');
+    lay.act = null; lay.el = null;
+    if (drop) {
+      navigator.vibrate?.(15);
+      if (l.t === 'music') return stnMusic(null);
+      lay.list = lay.list.filter(x => x !== l);
+      return layRender(box, lay.list, stnMusicInfo(), true);
+    }
+    if (!lay.moved && l.t === 'text') tedOpen(l);
+  };
+  box.addEventListener('pointermove', move);
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+  box.addEventListener('touchmove', e => { if (lay.act) e.preventDefault(); }, { passive: false });
+  box.addEventListener('gesturestart', e => e.preventDefault());
+}
+
+/* --- testo sopra la storia --- */
+const ted = { l: null, c: '#ffffff', st: 'plain' };
+$('#ted-colors').replaceChildren(...TXT_COLORS.map(c => {
+  const b = document.createElement('button');
+  b.style.background = c;
+  b.onclick = () => { ted.c = c; tedPaint(); $('#ted-in').focus(); };
+  return b;
+}));
+function tedPaint() {
+  const t = $('#ted-in');
+  if (ted.st === 'box') { t.style.background = ted.c; t.style.color = darkOn(ted.c) ? '#111' : '#fff'; }
+  else { t.style.background = 'transparent'; t.style.color = ted.c; }
+  $('#ted-style').classList.toggle('on', ted.st === 'box');
+  [...$('#ted-colors').children].forEach((b, k) => b.classList.toggle('on', TXT_COLORS[k] === ted.c));
+  tedFit();
+}
+function tedFit() {
+  const t = $('#ted-in');
+  t.style.height = 'auto';
+  t.style.height = t.scrollHeight + 'px';
+}
+$('#ted-in').addEventListener('input', tedFit);
+function tedOpen(l) {
+  stkClose();
+  ted.l = l || null;
+  ted.c = l?.c || '#ffffff';
+  ted.st = l?.st || 'plain';
+  $('#ted-in').value = l?.text || '';
+  $('#ted').hidden = false;
+  if (l) [...$('#stn-lays').children].forEach(d => { if (d._l === l) d.style.visibility = 'hidden'; });
+  tedPaint();
+  // subito, nello stesso tocco: su iPhone la tastiera si apre solo così
+  $('#ted-in').focus();
+}
+function tedClose(save) {
+  if ($('#ted').hidden) return;
+  const text = $('#ted-in').value.trim();
+  $('#ted').hidden = true;
+  $('#ted-in').blur();
+  if (save) {
+    if (ted.l && !text) lay.list = lay.list.filter(x => x !== ted.l);
+    else if (ted.l) Object.assign(ted.l, { text, c: ted.c, st: ted.st });
+    else if (text) lay.list.push({ t: 'text', x: 0.5, y: 0.4, s: 1, r: 0, text, c: ted.c, st: ted.st });
+  }
+  ted.l = null;
+  layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
+}
+$('#ted-style').onclick = () => { ted.st = ted.st === 'box' ? 'plain' : 'box'; tedPaint(); $('#ted-in').focus(); };
+$('#ted-ok').onclick = () => tedClose(true);
+$('#ted').addEventListener('pointerdown', e => { if (e.target.id === 'ted' || e.target.classList.contains('ted-mid')) { e.preventDefault(); tedClose(true); } });
+$('#stn-aa').onclick = () => tedOpen(null);
+
+/* --- sticker --- */
+function stkOpen() {
+  tedClose(true);
+  const now = new Date();
+  const hhmm = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const day = now.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  const special = [
+    ['time', hhmm, '🕒 ' + hhmm],
+    ['time', day, '📅 ' + day],
+    ['tag', 'Ti penso', '●● Ti penso'],
+    ['tag', 'Mi manchi', '●● Mi manchi'],
+  ];
+  $('#stk-special').replaceChildren(...special.map(([t, text, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { stkClose(); layAdd({ t, x: 0.5, y: 0.45, s: 1, r: 0, text }); };
+    return b;
+  }), Object.assign(document.createElement('button'), {
+    textContent: '♪ Musica',
+    onclick: () => { stkClose(); $('#stn-mus').click(); },
+  }));
+  $('#stk-sheet').hidden = false;
+}
+function stkClose() { $('#stk-sheet').hidden = true; }
+$('#stk-grid').replaceChildren(...STK_EMOJI.map(e => {
+  const b = document.createElement('button');
+  b.textContent = e;
+  b.onclick = () => { stkClose(); layAdd({ t: 'emoji', x: 0.5, y: 0.45, s: 1, r: 0, text: e }); };
+  return b;
+}));
+$('#stk-sheet').addEventListener('click', e => { if (e.target.id === 'stk-sheet') stkClose(); });
+$('#stn-stk').onclick = () => $('#stk-sheet').hidden ? stkOpen() : stkClose();
 
 /* --- musica da Spotify: si incolla il link del brano --- */
 const SP_RE = /(?:open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:embed\/)?|spotify:)(track|album|playlist|episode|show|artist)[/:]([A-Za-z0-9]{22})/i;
@@ -3347,17 +3590,15 @@ async function spInfo(link) {
 }
 function stnMusic(m) {
   stn.music = m;
-  const chip = $('#stn-mchip');
-  chip.hidden = !m;
-  $('#stn-mus').hidden = !!m;
-  if (!m) return;
-  const img = chip.querySelector('img');
-  img.hidden = !m.art;
-  img.src = m.art || '';
-  chip.querySelector('span').textContent = m.title;
+  $('#stn-mus').classList.toggle('on', !!m);
+  lay.list = lay.list.filter(l => l.t !== 'music');
+  if (m) lay.list.push({ t: 'music', x: 0.5, y: stn.file ? 0.3 : 0.42, s: stn.file ? 1 : 1.4, r: 0 });
+  layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
 }
-$('#stn-mchip button').onclick = () => stnMusic(null);
+const stnMusicInfo = () => stn.music ? { title: stn.music.title, art: stn.music.art } : null;
 $('#stn-mus').onclick = async () => {
+  if (stn.music) return pickMenu('Musica · ' + stn.music.title, [['Togli la musica', () => stnMusic(null), 'danger'], ['Annulla', null, 'dim']]);
+  stkClose();
   const raw = (prompt('Incolla il link di Spotify\n(nell\'app: Condividi → Copia link)') || '').trim();
   if (!raw) return;
   const link = (raw.match(/https?:\/\/\S+/) || [raw])[0];
@@ -3374,13 +3615,27 @@ $('#stn-mus').onclick = async () => {
 };
 $('#stn-post').onclick = async () => {
   const body = $('#stn-text').value.trim();
-  if (!stn.file && !body && !stn.music) return $('#stn-text').focus();
+  if (!stn.file && !stn.edit?.file_path && !body && !stn.music && !lay.list.length) return $('#stn-text').focus();
   const btn = $('#stn-post');
   btn.disabled = true; btn.textContent = '…';
   try {
     await ensureAuth();
+    if (stn.edit) {
+      const { data, error } = await sb.rpc('edit_story', {
+        p_id: stn.edit.id, p_body: body || null, p_bg: stn.edit.kind === 'text' ? stn.bg : null,
+        p_music: stn.music?.ref || null, p_music_title: stn.music?.title || null, p_music_art: stn.music?.art || null,
+        p_layers: lay.list.length ? lay.list.map(layPack) : null,
+      });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row) throw new Error('Storia non trovata o scaduta');
+      setStory(row);
+      stnClose();
+      return note('Storia modificata · per l\'altra metà torna da vedere');
+    }
     const row = { brain_id: state.brain.id, body: body || null };
     if (stn.music) Object.assign(row, { music: stn.music.ref, music_title: stn.music.title, music_art: stn.music.art });
+    if (lay.list.length) row.layers = lay.list.map(layPack);
     if (stn.file) {
       let f = stn.file;
       if (stn.img) f = (await stnRender().catch(e => { console.error(e); return null; })) || f;
@@ -3422,6 +3677,7 @@ function closeStories() {
   cancelAnimationFrame(st.raf);
   st.el?.pause?.();
   $('#st-stage').replaceChildren();
+  $('#st-lays').replaceChildren();
   stMusicShow(null);
   $('#story').hidden = true;
   $('#st-input').value = '';
@@ -3441,15 +3697,12 @@ async function stShow() {
   stMusicShow(s);
   stInfo();
   $('#st-save').textContent = arc.saved.has('story-' + s.id) ? 'Salvata ✓' : 'Salva';
-  if (s.kind === 'text' && !s.body && s.music) {
-    // solo musica: al centro la copertina
-    const a = document.createElement('div');
-    a.className = 'st-art';
-    if (s.music_art) { const i = document.createElement('img'); i.src = s.music_art; i.alt = ''; a.append(i); }
-    const t = document.createElement('p');
-    t.textContent = s.music_title || 'Spotify';
-    a.append(t);
-    stage.append(a);
+  // livelli sopra la storia (le storie con musica di prima non li hanno: copertina in posizione di base)
+  let layers = Array.isArray(s.layers) ? s.layers : [];
+  if (s.music && !layers.some(l => l.t === 'music'))
+    layers = [...layers, { t: 'music', x: 0.5, y: s.kind === 'text' && !s.body ? 0.42 : 0.3, s: s.kind === 'text' && !s.body ? 1.6 : 1, r: 0 }];
+  layRender($('#st-lays'), layers, s.music ? { title: s.music_title || 'Spotify', art: s.music_art } : null, false);
+  if (s.kind === 'text' && !s.body) {
     $('#st-cap').hidden = true;
   } else if (s.kind === 'text') {
     const t = document.createElement('div');
@@ -3560,7 +3813,7 @@ $('#st-reply').onsubmit = async e => {
   const s = st.list?.[st.i];
   const text = $('#st-input').value.trim();
   if (!s || !text) return;
-  const what = s.kind === 'text' && !s.body ? '♪ ' + (s.music_title || 'Spotify')
+  const what = s.kind === 'text' && !s.body ? (s.music ? '♪ ' + (s.music_title || 'Spotify') : 'storia')
     : s.kind === 'text' ? '«' + (s.body.length > 60 ? s.body.slice(0, 60) + '…' : s.body) + '»'
     : s.kind === 'video' ? 'video' : 'foto';
   try {
@@ -3595,6 +3848,36 @@ $('#st-save').onclick = async () => {
   });
   $('#st-save').textContent = 'Salvata ✓';
   stPause(false);
+};
+// modificare una propria storia: si riapre la composizione con tutto com'era
+$('#st-edit').onclick = async () => {
+  const s = st.list?.[st.i];
+  if (!s) return;
+  const cur = state.stories.get(s.id) || s;
+  closeStories();
+  stNew(null);
+  stn.edit = cur;
+  $('#stn-post').textContent = 'Salva';
+  const t = $('#stn-text');
+  t.value = cur.body || '';
+  if (cur.kind !== 'text') {
+    $('#st-new').classList.add('media');
+    $('#stn-colors').hidden = true;
+    t.placeholder = 'Aggiungi una didascalia…';
+    const u = await signedUrl(cur.file_path);
+    if (stn.edit !== cur) return;
+    const m = document.createElement(cur.kind === 'video' ? 'video' : 'img');
+    if (cur.kind === 'video') { m.autoplay = true; m.loop = true; m.muted = true; m.playsInline = true; }
+    m.src = u || '';
+    $('#stn-stage').append(m);
+  } else stn.bg = /^#[0-9a-f]{6}$/i.test(cur.bg || '') ? cur.bg : ST_COLORS[0];
+  stn.music = cur.music ? { ref: cur.music, title: cur.music_title || 'Spotify', art: cur.music_art || null } : null;
+  $('#stn-mus').classList.toggle('on', !!stn.music);
+  lay.list = (Array.isArray(cur.layers) ? cur.layers : []).map(l => ({ ...l, r: l.r || 0, s: l.s || 1 }));
+  if (stn.music && !lay.list.some(l => l.t === 'music'))
+    lay.list.push({ t: 'music', x: 0.5, y: cur.kind === 'text' && !cur.body ? 0.42 : 0.3, s: cur.kind === 'text' && !cur.body ? 1.6 : 1, r: 0 });
+  layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
+  stnPaint();
 };
 $('#st-del').onclick = async () => {
   const s = st.list?.[st.i];
