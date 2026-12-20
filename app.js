@@ -81,6 +81,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="seg"><button id="arc-all" class="on">Tutti</button><button id="arc-saved">Salvati</button></div>
   </header>
   <main>
+    <nav class="arc-tabs" id="arc-tabs"><button data-t="chat" class="on">Chat</button><button data-t="media">Media</button><button data-t="file">File</button><button data-t="link">Link</button></nav>
     <div id="arc-list"></div>
     <div class="arc-empty" id="arc-empty" hidden>Archivio vuoto.</div>
   </main>
@@ -92,7 +93,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-view-save">Scarica</button>
     <button id="b-view-close" aria-label="Chiudi">✕</button>
   </div>
-  <div class="viewer-stage" id="viewer-stage"><img id="viewer-img" alt=""></div>
+  <div class="viewer-stage" id="viewer-stage"><img id="viewer-img" alt=""><video id="viewer-vid" controls playsinline preload="metadata" hidden></video></div>
 </div>
 
 <section class="screen" id="s-chat">
@@ -980,12 +981,16 @@ function viewLater(src, save) {
   clearTimeout(viewTimer);
   viewTimer = setTimeout(() => openViewer(src, save), 300);
 }
-function openViewer(src, save) {
+function openViewer(src, save, video = false) {
   if (!src) return;
   viewSave = save;
   $('#b-view-save').hidden = !save;
-  const img = $('#viewer-img');
-  img.src = src;
+  const img = $('#viewer-img'), vid = $('#viewer-vid');
+  $('#viewer').classList.toggle('vid', video);
+  $('#viewer-stage').style.touchAction = video ? 'auto' : 'none';
+  img.hidden = video; vid.hidden = !video;
+  if (video) { img.removeAttribute('src'); vid.src = src; }
+  else img.src = src;
   vzReset();
   $('#viewer').hidden = false;
   input.blur();
@@ -993,6 +998,8 @@ function openViewer(src, save) {
 function closeViewer() {
   $('#viewer').hidden = true;
   $('#viewer-img').removeAttribute('src');
+  const vid = $('#viewer-vid'); vid.pause(); vid.removeAttribute('src'); vid.load();
+  $('#viewer').classList.remove('vid');
   viewSave = null;
 }
 $('#b-view-close').onclick = closeViewer;
@@ -1025,7 +1032,9 @@ function vzZoomAt(cx, cy, ns) {
   const stage = $('#viewer-stage');
   stage.style.touchAction = 'none';
   const mid = () => { const p = [...vz.pts.values()]; return { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) }; };
+  const isVid = () => $('#viewer').classList.contains('vid');
   stage.addEventListener('pointerdown', e => {
+    if (isVid()) return;
     try { stage.setPointerCapture(e.pointerId); } catch {}
     vz.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     vz.moved = false;
@@ -1058,6 +1067,7 @@ function vzZoomAt(cx, cy, ns) {
     if (vz.pts.size === 0) vz.start = null;
   };
   stage.addEventListener('pointerup', e => {
+    if (isVid()) { if (e.target === stage) closeViewer(); return; }
     const wasOne = vz.pts.size === 1;
     up(e);
     if (!wasOne || vz.moved) return;
@@ -1702,7 +1712,11 @@ $('#b-panic').onclick = () => {
    Ogni messaggio visto qui viene copiato in locale (IndexedDB), file compresi:
    quando sul server sparisce dopo le tre ore, qui resta. "Archivia" lo segna tra i salvati.
    Si apre tenendo premuto il logo in alto. L'altra metà non lo vede. */
-const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', urls: [] };
+const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', tab: 'chat', urls: [], lp: false };
+// foto, video e documenti non salvati restano sul telefono 90 giorni, poi si liberano da soli (il testo resta)
+const ARC_KEEP_MS = 90 * 864e5;
+const arcLeft = r => ARC_KEEP_MS - (Date.now() - Date.parse(r.created_at));
+const daysLeft = r => Math.max(0, Math.ceil(arcLeft(r) / 864e5));
 
 function arcDb() {
   if (!arc.db) arc.db = new Promise((res, rej) => {
@@ -1725,7 +1739,16 @@ async function arcReq(mode, fn) {
 }
 function arcInit() {
   if (!arc.ready) arc.ready = arcReq('readonly', st => st.getAll()).then(all => {
-    for (const r of all || []) { arc.ids.add(r.id); if (r.saved) arc.saved.add(r.id); }
+    const old = [];
+    for (const r of all || []) {
+      arc.ids.add(r.id);
+      if (r.saved) arc.saved.add(r.id);
+      else if (r.data && arcLeft(r) <= 0) old.push(r);
+    }
+    return Promise.all(old.map(r => {
+      r.data = null; r.expired = true;
+      return arcReq('readwrite', st => st.put(r)).catch(console.error);
+    }));
   }).catch(e => { arc.ready = null; throw e; });
   return arc.ready;
 }
@@ -1841,14 +1864,26 @@ async function renderArchive() {
   let all = [];
   try { all = await arcReq('readonly', st => st.getAll()) || []; } catch (e) { console.error(e); }
   all.sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const shown = arc.filter === 'saved' ? all.filter(r => r.saved) : all;
+  const kept = arc.filter === 'saved' ? all.filter(r => r.saved) : all;
   $('#arc-all').classList.toggle('on', arc.filter === 'all');
   $('#arc-saved').classList.toggle('on', arc.filter === 'saved');
-  $('#arc-count').textContent = all.length ? `${all.length} messaggi · ${arc.saved.size} salvati` : '';
-  $('#arc-empty').hidden = shown.length > 0;
-  $('#arc-empty').textContent = arc.filter === 'saved' ? 'Nessun messaggio salvato.' : 'Archivio vuoto.';
+  document.querySelectorAll('#arc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === arc.tab));
+  const bytes = all.reduce((n, r) => n + (r.data?.byteLength || 0), 0);
+  $('#arc-count').textContent = all.length
+    ? `${all.length} messaggi · ${arc.saved.size} salvati` + (bytes ? ` · ${fmtSize(bytes)}` : '') : '';
   const box = $('#arc-list');
   box.replaceChildren();
+  box.className = arc.tab === 'media' ? 'grid' : arc.tab === 'chat' ? '' : 'rows';
+  const shown = arc.tab === 'media' ? kept.filter(isMedia).reverse()
+    : arc.tab === 'file' ? kept.filter(isDoc).reverse()
+    : arc.tab === 'link' ? kept.filter(r => linksOf(r.body).length).reverse()
+    : kept;
+  $('#arc-empty').hidden = shown.length > 0;
+  $('#arc-empty').textContent = {
+    chat: arc.filter === 'saved' ? 'Nessun messaggio salvato.' : 'Archivio vuoto.',
+    media: 'Nessuna foto o video.', file: 'Nessun documento.', link: 'Nessun link.',
+  }[arc.tab];
+  if (arc.tab !== 'chat') return arcRenderTab(box, shown);
   let day = '';
   for (const r of shown) {
     const d = new Date(r.created_at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -1892,7 +1927,8 @@ function arcItem(r) {
       b.className = 'file';
       b.innerHTML = '<span class="ic">◧</span><span><div class="nm"></div><div class="sz"></div></span>';
       b.querySelector('.nm').textContent = r.file_name;
-      b.querySelector('.sz').textContent = url ? fmtSize(r.file_size || r.data.byteLength) : 'non scaricato';
+      b.querySelector('.sz').textContent = url ? fmtSize(r.file_size || r.data.byteLength)
+        : r.expired ? 'file scaduto (90 giorni)' : 'non scaricato';
       b.onclick = () => url ? arcOpenFile(url, r.file_name) : note('File non disponibile');
       el.append(b);
     }
@@ -1905,10 +1941,142 @@ function arcItem(r) {
   }
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.textContent = (r.saved ? '★ ' : '') + (r.edited_at ? 'modificato · ' : '') + fmtTime(r.created_at);
+  meta.textContent = (r.saved ? '★ ' : '') + (r.edited_at ? 'modificato · ' : '') + fmtTime(r.created_at)
+    + (r.data && !r.saved && daysLeft(r) <= 14 ? ` · il file scade tra ${daysLeft(r)} g` : '');
   el.append(meta);
   return el;
 }
+/* ---------- archivio: Media / File / Link, come in Telegram ---------- */
+const isImg = r => (r.file_type || '').startsWith('image/');
+const isVideo = r => (r.file_type || '').startsWith('video/');
+const isMedia = r => (r.file_name && r.data && (isImg(r) || isVideo(r))) || (r.gif_url && GIF_RE.test(r.gif_url));
+const isDoc = r => r.file_name && !((isImg(r) || isVideo(r)) && r.data) && !(r.expired && (isImg(r) || isVideo(r)));
+function linksOf(text) {
+  if (!text) return [];
+  const out = [];
+  const re = /\b(?:https?:\/\/|www\.)[^\s<>"]+|(?<![@\w.\/-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|it|org|net|io|eu|me|app|dev|ly|be|tv|co)(?:\/[^\s<>"]*)?(?=[\s.,;:!?)]|$)/gi;
+  for (let u of text.match(re) || []) {
+    u = u.replace(/[.,;:!?)\]'"»]+$/, '');
+    if (!/^https?:/i.test(u)) u = 'https://' + u;
+    try { new URL(u); out.push(u); } catch { /* non è un link */ }
+  }
+  return [...new Set(out)];
+}
+function arcBlob(r) {
+  if (!r.data) return null;
+  const u = URL.createObjectURL(new Blob([r.data], { type: r.file_type || 'application/octet-stream' }));
+  arc.urls.push(u);
+  return u;
+}
+function arcMonth(box, r, state) {
+  const m = new Date(r.created_at).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+  if (m === state.m) return;
+  state.m = m;
+  const h = document.createElement('div');
+  h.className = 'arc-day arc-month';
+  h.textContent = m;
+  box.append(h);
+}
+function arcBadge(r) {
+  if (r.saved) return '★';
+  if (r.data && daysLeft(r) <= 14) return daysLeft(r) + ' g';
+  return '';
+}
+function arcRenderTab(box, list) {
+  const st = { m: '' };
+  for (const r of list) {
+    arcMonth(box, r, st);
+    if (arc.tab === 'media') box.append(arcTile(r));
+    else if (arc.tab === 'file') box.append(arcDocRow(r));
+    else for (const u of linksOf(r.body)) box.append(arcLinkRow(r, u));
+  }
+  box.scrollTop = 0;
+}
+function arcTile(r) {
+  const el = document.createElement('button');
+  el.className = 'tile';
+  el.dataset.jump = r.id;
+  const gif = !r.file_name && r.gif_url;
+  const url = gif ? r.gif_url : arcBlob(r);
+  if (isVideo(r)) {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'metadata';
+    v.src = url + '#t=0.1';
+    el.append(v);
+  } else {
+    const img = document.createElement('img');
+    img.alt = ''; img.loading = 'lazy'; img.src = url;
+    el.append(img);
+  }
+  const tag = isVideo(r) ? '▶' : gif ? 'GIF' : '';
+  if (tag) { const t = document.createElement('i'); t.className = 'tag'; t.textContent = tag; el.append(t); }
+  const b = arcBadge(r);
+  if (b) { const t = document.createElement('i'); t.className = 'badge' + (r.saved ? ' star' : ''); t.textContent = b; el.append(t); }
+  el.onclick = () => {
+    if (arc.lp) return (arc.lp = false);
+    if (gif) openViewer(url, null);
+    else openViewer(url, () => arcOpenFile(url, r.file_name), isVideo(r));
+  };
+  return el;
+}
+function fileIcon(r) {
+  const ext = (r.file_name.split('.').pop() || '').toLowerCase();
+  if (isImg(r)) return 'IMG';
+  if (isVideo(r)) return 'VID';
+  if ((r.file_type || '').startsWith('audio/')) return 'AUD';
+  return ext && ext.length <= 4 && ext !== r.file_name.toLowerCase() ? ext.toUpperCase() : 'FILE';
+}
+function arcDocRow(r) {
+  const el = document.createElement('button');
+  el.className = 'arow' + (r.data ? '' : ' gone');
+  el.dataset.jump = r.id;
+  el.innerHTML = '<span class="aic"></span><span class="atx"><b></b><small></small></span><em></em>';
+  el.querySelector('.aic').textContent = fileIcon(r);
+  el.querySelector('b').textContent = r.file_name;
+  const when = new Date(r.created_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+  el.querySelector('small').textContent = r.data ? `${fmtSize(r.file_size || r.data.byteLength)} · ${when}`
+    : `${r.expired ? 'scaduto' : 'non scaricato'} · ${when}`;
+  el.querySelector('em').textContent = arcBadge(r);
+  el.onclick = () => {
+    if (arc.lp) return (arc.lp = false);
+    const url = arcBlob(r);
+    if (!url) return note(r.expired ? 'Il file è scaduto dopo 90 giorni' : 'File non disponibile');
+    if (isImg(r)) openViewer(url, () => arcOpenFile(url, r.file_name));
+    else if (isVideo(r)) openViewer(url, () => arcOpenFile(url, r.file_name), true);
+    else arcOpenFile(url, r.file_name);
+  };
+  return el;
+}
+function arcLinkRow(r, u) {
+  const el = document.createElement('button');
+  el.className = 'arow link';
+  el.dataset.jump = r.id;
+  el.innerHTML = '<span class="aic"></span><span class="atx"><b></b><small></small><span class="snip"></span></span>';
+  const host = new URL(u).hostname.replace(/^www\./, '');
+  el.querySelector('.aic').textContent = host[0]?.toUpperCase() || '↗';
+  el.querySelector('b').textContent = host;
+  el.querySelector('small').textContent = u;
+  let rest = r.body;
+  for (const l of r.body.match(/\S+/g) || []) if (linksOf(l).length) rest = rest.replace(l, ' ');
+  rest = rest.replace(/\s+/g, ' ').trim();
+  el.querySelector('.snip').textContent = rest.length > 90 ? rest.slice(0, 90) + '…' : rest;
+  el.onclick = () => {
+    if (arc.lp) return (arc.lp = false);
+    window.open(u, '_blank', 'noopener');
+  };
+  return el;
+}
+// tieni premuto un elemento di Media / File / Link: torna al messaggio da cui viene
+async function arcJump(id) {
+  arc.tab = 'chat';
+  await renderArchive();
+  const el = $(`#arc-list .msg[data-id="${CSS.escape(id)}"]`);
+  if (!el) return note('Messaggio non trovato');
+  el.scrollIntoView({ block: 'center' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1600);
+}
+
 function arcOpenFile(url, name) {
   const a = document.createElement('a');
   a.href = url; a.download = name || 'file';
@@ -1916,6 +2084,7 @@ function arcOpenFile(url, name) {
 }
 
 $('#arc-all').onclick = () => { arc.filter = 'all'; renderArchive(); };
+document.querySelectorAll('#arc-tabs button').forEach(b => { b.onclick = () => { arc.tab = b.dataset.t; renderArchive(); }; });
 $('#arc-saved').onclick = () => { arc.filter = 'saved'; renderArchive(); };
 $('#b-arc-back').onclick = () => openChat();
 $('#b-arc-clear').onclick = async () => {
@@ -1932,6 +2101,13 @@ $('#b-arc-clear').onclick = async () => {
   let t = null, start = null;
   const box = $('#arc-list');
   box.addEventListener('pointerdown', e => {
+    const j = e.target.closest('[data-jump]');
+    if (j) {
+      arc.lp = false;
+      start = { x: e.clientX, y: e.clientY };
+      t = setTimeout(() => { t = null; arc.lp = true; navigator.vibrate?.(12); arcJump(j.dataset.jump); }, 550);
+      return;
+    }
     const el = e.target.closest('.msg');
     if (!el) return;
     start = { x: e.clientX, y: e.clientY };
@@ -1948,7 +2124,7 @@ $('#b-arc-clear').onclick = async () => {
     if (t && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) { clearTimeout(t); t = null; }
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => box.addEventListener(n, () => { clearTimeout(t); t = null; }));
-  box.addEventListener('contextmenu', e => { if (e.target.closest('.msg')) e.preventDefault(); });
+  box.addEventListener('contextmenu', e => { if (e.target.closest('.msg, [data-jump]')) e.preventDefault(); });
 }
 
 // per aprire l'archivio: tieni premuto il logo in alto per circa un secondo
