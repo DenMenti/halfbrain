@@ -27,8 +27,10 @@ self.addEventListener('push', e => {
     body: d.body || '',
     icon: 'icon-192.png',
     badge: 'icon-192.png',
-    tag: 'halfbrain',
+    tag: d.vibrate ? 'halfbrain-ping' : 'halfbrain',
     renotify: true,
+    // il "Ti penso" vibra sempre (Android); su iPhone vibra come ogni notifica
+    ...(d.vibrate ? { vibrate: d.vibrate, silent: false } : {}),
     data: { url: './' },
   })];
   // pallino rosso sull'icona con il numero dei non letti
