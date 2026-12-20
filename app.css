@@ -481,3 +481,6 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .crop-aspects button{color:#fff;font-size:13px;padding:6px 11px;border-radius:14px;background:rgba(255,255,255,.08)}
 .crop-aspects button.on{background:#fff;color:#111;font-weight:600}
 .crop-hint{margin:6px 0 10px;text-align:center;color:rgba(255,255,255,.55);font-size:12px}
+.st-hint{position:absolute;z-index:3;left:50%;top:44%;transform:translateX(-50%);padding:8px 14px;border-radius:14px;
+  background:rgba(0,0,0,.45);color:#fff;font-size:13px;white-space:nowrap;pointer-events:none;animation:fade .3s ease}
+.st-hint[hidden]{display:none}
