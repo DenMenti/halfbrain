@@ -83,6 +83,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <main>
     <nav class="arc-tabs" id="arc-tabs"><button data-t="chat" class="on">Chat</button><button data-t="media">Media</button><button data-t="file">File</button><button data-t="link">Link</button></nav>
     <div id="arc-list"></div>
+    <div class="arc-when" id="arc-when" hidden></div>
     <div class="arc-empty" id="arc-empty" hidden>Archivio vuoto.</div>
   </main>
   <footer class="arc-foot"><span id="arc-count"></span><button id="b-arc-clear">Svuota archivio</button></footer>
@@ -1874,7 +1875,10 @@ async function renderArchive() {
   const box = $('#arc-list');
   box.replaceChildren();
   box.className = arc.tab === 'media' ? 'grid' : arc.tab === 'chat' ? '' : 'rows';
-  const shown = arc.tab === 'media' ? kept.filter(isMedia).reverse()
+  box.style.setProperty('--cols', arc.cols);
+  box.classList.toggle('one', arc.tab === 'media' && arc.cols === 1);
+  $('#arc-when').hidden = true;
+  const shown = arc.tab === 'media' ? kept.filter(isMedia)
     : arc.tab === 'file' ? kept.filter(isDoc).reverse()
     : arc.tab === 'link' ? kept.filter(r => linksOf(r.body).length).reverse()
     : kept;
@@ -1983,6 +1987,13 @@ function arcBadge(r) {
   return '';
 }
 function arcRenderTab(box, list) {
+  // Media come la libreria Foto: griglia continua, dalla più vecchia alla più recente, si parte dal fondo
+  if (arc.tab === 'media') {
+    for (const r of list) box.append(arcTile(r));
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(arcWhen);
+    return;
+  }
   const st = { m: '' };
   for (const r of list) {
     arcMonth(box, r, st);
@@ -1996,22 +2007,32 @@ function arcTile(r) {
   const el = document.createElement('button');
   el.className = 'tile';
   el.dataset.jump = r.id;
+  el.dataset.when = r.created_at;
   const gif = !r.file_name && r.gif_url;
   const url = gif ? r.gif_url : arcBlob(r);
   if (isVideo(r)) {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'metadata';
     v.src = url + '#t=0.1';
+    v.onloadedmetadata = () => {
+      if (v.videoWidth) el.style.setProperty('--ar', (v.videoHeight / v.videoWidth * 100).toFixed(2) + '%');
+      if (!isFinite(v.duration)) return;
+      const s = Math.round(v.duration);
+      const d = document.createElement('i');
+      d.className = 'dur';
+      d.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      el.append(d);
+    };
     el.append(v);
   } else {
     const img = document.createElement('img');
     img.alt = ''; img.loading = 'lazy'; img.src = url;
+    img.onload = () => { if (img.naturalWidth) el.style.setProperty('--ar', (img.naturalHeight / img.naturalWidth * 100).toFixed(2) + '%'); };
     el.append(img);
   }
-  const tag = isVideo(r) ? '▶' : gif ? 'GIF' : '';
-  if (tag) { const t = document.createElement('i'); t.className = 'tag'; t.textContent = tag; el.append(t); }
-  const b = arcBadge(r);
-  if (b) { const t = document.createElement('i'); t.className = 'badge' + (r.saved ? ' star' : ''); t.textContent = b; el.append(t); }
+  if (gif) { const t = document.createElement('i'); t.className = 'gif'; t.textContent = 'GIF'; el.append(t); }
+  if (r.saved) { const t = document.createElement('i'); t.className = 'fav'; t.textContent = '★'; el.append(t); }
+  else if (r.data && daysLeft(r) <= 14) { const t = document.createElement('i'); t.className = 'left'; t.textContent = daysLeft(r) + ' g'; el.append(t); }
   el.onclick = () => {
     if (arc.lp) return (arc.lp = false);
     if (gif) openViewer(url, null);
@@ -2066,6 +2087,61 @@ function arcLinkRow(r, u) {
   };
   return el;
 }
+// in Media: data in alto che segue lo scorrimento, come in Foto
+function arcWhen() {
+  const box = $('#arc-list'), w = $('#arc-when');
+  if (arc.tab !== 'media' || !box.firstElementChild) { w.hidden = true; return; }
+  const top = box.getBoundingClientRect().top + 4;
+  let t = null;
+  for (const el of box.children) { if (el.getBoundingClientRect().bottom > top) { t = el; break; } }
+  if (!t) return;
+  const d = new Date(t.dataset.when);
+  w.textContent = d.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+  w.hidden = false;
+}
+$('#arc-list').addEventListener('scroll', () => { if (arc.tab === 'media') arcWhen(); }, { passive: true });
+// due dita sulla griglia: più grandi o più piccole (1, 3 o 5 per riga)
+{
+  const COLS = [1, 3, 5];
+  try { arc.cols = +localStorage.getItem('hb-cols') || 3; } catch { arc.cols = 3; }
+  if (!COLS.includes(arc.cols)) arc.cols = 3;
+  const box = $('#arc-list');
+  let d0 = 0;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const setCols = n => {
+    if (n === arc.cols) return;
+    // tiene ferma la foto al centro mentre cambia la griglia
+    const mid = box.getBoundingClientRect().top + box.clientHeight / 2;
+    const anchor = [...box.children].find(el => el.getBoundingClientRect().bottom > mid);
+    arc.cols = n;
+    box.style.setProperty('--cols', n);
+    box.classList.toggle('one', n === 1);
+    try { localStorage.setItem('hb-cols', n); } catch { /* niente memoria */ }
+    anchor?.scrollIntoView({ block: 'center' });
+    navigator.vibrate?.(8);
+    arcWhen();
+  };
+  box.addEventListener('touchstart', e => { if (arc.tab === 'media' && e.touches.length === 2) d0 = dist(e.touches); }, { passive: true });
+  box.addEventListener('touchmove', e => {
+    if (arc.tab !== 'media' || e.touches.length !== 2 || !d0) return;
+    e.preventDefault();
+    const k = dist(e.touches) / d0, i = COLS.indexOf(arc.cols);
+    if (k > 1.35 && i > 0) { setCols(COLS[i - 1]); d0 = dist(e.touches); }
+    else if (k < 0.74 && i < COLS.length - 1) { setCols(COLS[i + 1]); d0 = dist(e.touches); }
+  }, { passive: false });
+  box.addEventListener('touchend', e => { if (e.touches.length < 2) d0 = 0; });
+  // sul Mac: pizzico sul trackpad
+  let acc = 0;
+  box.addEventListener('wheel', e => {
+    if (arc.tab !== 'media' || !e.ctrlKey) return;
+    e.preventDefault();
+    acc += e.deltaY;
+    const i = COLS.indexOf(arc.cols);
+    if (acc < -40 && i > 0) { setCols(COLS[i - 1]); acc = 0; }
+    else if (acc > 40 && i < COLS.length - 1) { setCols(COLS[i + 1]); acc = 0; }
+  }, { passive: false });
+}
+
 // tieni premuto un elemento di Media / File / Link: torna al messaggio da cui viene
 async function arcJump(id) {
   arc.tab = 'chat';
@@ -2102,6 +2178,7 @@ $('#b-arc-clear').onclick = async () => {
   const box = $('#arc-list');
   box.addEventListener('pointerdown', e => {
     const j = e.target.closest('[data-jump]');
+    if (j && !e.isPrimary) { clearTimeout(t); t = null; return; }
     if (j) {
       arc.lp = false;
       start = { x: e.clientX, y: e.clientY };
