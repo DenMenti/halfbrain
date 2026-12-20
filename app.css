@@ -410,3 +410,12 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .lock-pw[hidden]{display:none}
 .lock-pw .field{width:100%}
 .lock-err{min-height:18px;color:var(--on);font-size:13px;text-align:center}
+
+/* ---------- schermata finta: segnale di un "Ti penso" arrivato ---------- */
+.fk-ping{position:relative;display:inline-block;vertical-align:middle;width:9px;height:9px;margin:-3px 0 0 14px;border-radius:50%;
+  background:#e5484d;pointer-events:none;box-shadow:0 0 6px rgba(229,72,77,.7)}
+.fk-ping[hidden]{display:none}
+.fk-ping::before,.fk-ping::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1.5px solid #e5484d;
+  animation:fkwave 2.4s ease-out infinite;opacity:0}
+.fk-ping::after{animation-delay:1.2s}
+@keyframes fkwave{0%{transform:scale(1);opacity:.8}100%{transform:scale(3.6);opacity:0}}
