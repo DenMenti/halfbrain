@@ -217,7 +217,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <button class="icon" id="b-attach" aria-label="Allega file">＋</button>
       <button class="icon once" id="b-once" aria-label="Istantanea"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.5l3 2"/></svg></button>
       <button class="icon gif" id="b-gif" aria-label="GIF" hidden>GIF</button>
-      <input type="file" id="file" hidden>
+      <input type="file" id="file" multiple hidden>
       <input type="file" id="once-cam" accept="image/*,video/*" capture="environment" hidden>
       <input type="file" id="once-lib" accept="image/*,video/*" hidden>
       <textarea id="input" rows="1" placeholder="Scrivi…" enterkeyhint="enter"></textarea>
@@ -651,7 +651,8 @@ function b64ToBytes(b64) {
 }
 
 // ask = true solo dentro un tocco dell'utente: iOS chiede il permesso solo così
-async function ensurePush(ask) {
+// fresh = true: si butta l'iscrizione vecchia e se ne fa una nuova (quando si passa a ON)
+async function ensurePush(ask, fresh = false) {
   if (!pushSupported || !state.brain) return 'unsupported';
   if (Notification.permission === 'denied') return 'denied';
   if (Notification.permission === 'default') {
@@ -661,6 +662,12 @@ async function ensurePush(ask) {
   }
   const reg = swReg || await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
+  // un'iscrizione che il server ha scartato (scaduta o rifiutata da Google/Apple) va rifatta da capo
+  if (sub && !fresh) {
+    const { data: ok, error: ce } = await sb.rpc('push_sub_ok', { p_endpoint: sub.endpoint });
+    if (!ce && ok === false) fresh = true;
+  }
+  if (sub && fresh) { await sub.unsubscribe().catch(() => {}); sub = null; }
   if (!sub) {
     const { data, error } = await sb.functions.invoke('push', { body: { action: 'public_key' } });
     if (error || !data?.publicKey) throw error || new Error('Chiave delle notifiche non disponibile');
@@ -692,7 +699,7 @@ $('#b-toggle').onclick = async () => {
   state.myOn = !state.myOn;
   renderHeader();
   navigator.vibrate?.(10);
-  if (state.myOn) ensurePush(true).then(pushHint).catch(e => { console.error(e); note('Notifiche non attivate'); });
+  if (state.myOn) ensurePush(true, true).then(pushHint).catch(e => { console.error(e); note('Notifiche non attivate: ' + errIt(e)); });
   const { error } = await sb.rpc('set_available', { p_brain: state.brain.id, p_on: state.myOn });
   if (error) { state.myOn = !state.myOn; renderHeader(); console.error(error); }
 };
@@ -992,18 +999,25 @@ input.addEventListener('keydown', e => {
 });
 
 $('#b-attach').onclick = () => $('#file').click();
+// si possono scegliere più file insieme: partono uno dopo l'altro, il testo va col primo
+state.fileQueue = [];
 $('#file').onchange = () => {
-  const f = $('#file').files[0];
+  const all = [...$('#file').files];
   $('#file').value = '';
-  if (!f) return;
-  if (f.size > MAX_FILE) return note('File troppo grande (max 25 MB)');
-  state.pendingFile = f;
+  if (!all.length) return;
+  const ok = all.filter(f => f.size <= MAX_FILE);
+  if (!ok.length) return note('File troppo grande (max 25 MB)');
+  state.pendingFile = ok[0];
+  state.fileQueue = ok.slice(1);
   state.pendingOnce = false;
-  $('#chip-name').textContent = `${f.name} · ${fmtSize(f.size)}`;
+  const tot = ok.reduce((n, f) => n + f.size, 0);
+  const pics = ok.every(f => (f.type || '').startsWith('image/'));
+  $('#chip-name').textContent = ok.length === 1 ? `${ok[0].name} · ${fmtSize(tot)}`
+    : `${ok.length} ${pics ? 'foto' : 'file'} · ${fmtSize(tot)}` + (ok.length < all.length ? ` (${all.length - ok.length} oltre 25 MB esclusi)` : '');
   $('#chip').hidden = false;
   sendIcon();
 };
-$('#b-unattach').onclick = () => { state.pendingFile = null; state.pendingOnce = false; $('#chip').hidden = true; sendIcon(); };
+$('#b-unattach').onclick = () => { state.pendingFile = null; state.fileQueue = []; state.pendingOnce = false; $('#chip').hidden = true; sendIcon(); };
 function note(text) {
   $('#chip-name').textContent = text;
   $('#chip').hidden = false;
@@ -1019,6 +1033,7 @@ $('#b-send').onclick = () => {
 
 async function send(extra = {}) {
   if (state.editing && !extra.gif_url) return saveEdit();
+  let sentOk = false;
   const text = extra.gif_url ? '' : input.value.trim();
   const file = extra.gif_url ? null : state.pendingFile;
   if ((!text && !file && !extra.gif_url) || state.sending) return;
@@ -1059,8 +1074,10 @@ async function send(extra = {}) {
       $('#chip').hidden = true;
     }
     renderMessages(true);
+    sentOk = true;
   } catch (e) {
-    note('Invio non riuscito: ' + errIt(e));
+    note('Invio non riuscito: ' + errIt(e) + (state.fileQueue?.length ? ` · ${state.fileQueue.length} non inviati` : ''));
+    state.fileQueue = [];
     console.error(e);
   } finally {
     state.sending = false;
@@ -1068,6 +1085,13 @@ async function send(extra = {}) {
     $('#b-send').textContent = '↑';
     $('#b-send').dataset.mic = '';
     sendIcon();
+  }
+  // gli altri file scelti insieme partono subito dopo
+  if (sentOk && !extra.gif_url && state.fileQueue?.length) {
+    state.pendingFile = state.fileQueue.shift();
+    $('#chip-name').textContent = `Invio… ancora ${state.fileQueue.length + 1}`;
+    $('#chip').hidden = false;
+    return send();
   }
 }
 
