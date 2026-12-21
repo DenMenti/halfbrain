@@ -2583,9 +2583,36 @@ function fkPeer(log) {
 }
 // segnale rosso con le onde: un "Ti penso" arrivato e non ancora visto (nelle ultime 2 ore)
 function fkPing() {
+  let ans = 0;
+  try { ans = +localStorage.getItem('hb-fk-ans') || 0; } catch { /* niente */ }
   const on = [...state.messages.values()].some(m => m.nudge && !isMine(m) && !m.read_at
-    && Date.now() - Date.parse(m.created_at) < 2 * 3600e3);
+    && Date.now() - Date.parse(m.created_at) < 2 * 3600e3 && Date.parse(m.created_at) > ans);
   $('#fk-ping').hidden = !on;
+}
+// pallino rosso acceso: tenendo premuto il titolo "Sync Agent" si risponde "anche io"
+// (un "Ti penso" di ritorno), senza entrare nella chat
+{
+  const title = $('#s-fake .fk-title');
+  let t = null, busy = false;
+  const stop = () => { clearTimeout(t); t = null; title.classList.remove('hold'); };
+  title.addEventListener('pointerdown', () => {
+    if (busy || $('#fk-ping').hidden) return;
+    title.classList.add('hold');
+    t = setTimeout(async () => {
+      t = null; busy = true;
+      title.classList.remove('hold');
+      const r = await sendNudge(true);
+      if (r === true) {
+        try { localStorage.setItem('hb-fk-ans', String(Date.now())); } catch { /* niente */ }
+        fkPing();
+        fkLine(Date.now(), `heartbeat → sync-02: ack ricambiato · ${ri(18, 58)} ms`);
+      } else if (r === 'wait') fkLine(Date.now(), 'heartbeat → sync-02: rate limit, riprova tra qualche secondo');
+      else fkLine(Date.now(), 'heartbeat → sync-02: timeout');
+      setTimeout(() => { busy = false; }, 700);
+    }, 900);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => title.addEventListener(ev, stop));
+  title.addEventListener('contextmenu', e => e.preventDefault());
 }
 let peerTimer = null;
 function fkPeerLater() {
