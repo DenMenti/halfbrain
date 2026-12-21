@@ -617,3 +617,8 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .fk-pingbtn{font:inherit;font-size:11px;color:#4f6f8f;border:1px solid #c9d3dc;background:#f6f8fa;border-radius:4px;padding:2px 7px;margin-left:2px}
 .fk-pingbtn:active{background:#e8edf2}
 .fk-pingbtn:disabled{color:#8a8a86}
+
+/* schermata finta: tenere premuto "Sync Agent" col pallino acceso risponde "anche io" */
+.fk-title{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.fk-ping{transition:transform .25s}
+.fk-title.hold .fk-ping{transform:scale(1.9);transition:transform .9s linear}
