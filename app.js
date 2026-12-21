@@ -87,7 +87,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="arc-empty" id="arc-empty" hidden>Archivio vuoto.</div>
   </main>
   <footer class="arc-foot">
-    <span id="arc-count"></span><button id="b-arc-sel">Seleziona</button>
+    <span id="arc-count"></span><button id="b-arc-bk">Backup</button><button id="b-arc-sel">Seleziona</button>
     <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Seleziona tutti</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
   </footer>
 </section>
@@ -160,6 +160,17 @@ document.body.insertAdjacentHTML('afterbegin', `
 </div>
 <input type="file" id="st-cam" accept="image/*,video/*" capture="environment" hidden>
 
+<div class="askpop" id="bk-pass" hidden>
+  <form class="askpop-card" id="bk-form">
+    <div class="askpop-ic">◎</div>
+    <p>Password di coppia</p>
+    <small>Serve una volta sola su questo telefono: con questa si cifra il backup, che resta illeggibile a chiunque altro.</small>
+    <input type="password" id="bk-pw" class="bk-pw" autocomplete="current-password" placeholder="Password">
+    <small class="bk-err" id="bk-err"></small>
+    <div class="askpop-acts"><button type="button" id="bk-cancel">Annulla</button><button class="ok" id="bk-ok">Attiva</button></div>
+  </form>
+</div>
+<input type="file" id="bk-file" hidden>
 <div class="askpop" id="askpop" hidden>
   <div class="askpop-card">
     <div class="askpop-ic">◎</div>
@@ -524,6 +535,7 @@ $('#pw-form').onsubmit = async e => {
   try {
     const hash = await passHash(pw);
     $('#pw').blur();
+    state.bkPw = pw;
     await enter(hash);
     $('#pw').value = '';
   } catch (e2) { err('#intro-err', e2); }
@@ -536,6 +548,8 @@ function rememberBrain(brain, side) {
 }
 
 function enterBrain(brain, side) {
+  // appena entrati con la password: si prepara la chiave del backup (e si propone il ripristino)
+  if (state.bkPw) { const pw = state.bkPw; state.bkPw = null; setTimeout(() => bkFromPassword(pw, brain.id, true).catch(console.error), 1500); }
   state.brain = brain;
   state.side = side;
   rememberBrain(brain, side);
@@ -1558,6 +1572,7 @@ $('#lock-pw').onsubmit = async e => {
   }
   $('#lock-input').value = '';
   if (!ok) { $('#lock-err').textContent = 'Password sbagliata'; return; }
+  if (state.brain && !(await bkKey())) bkFromPassword(pw, state.brain.id, false).catch(console.error);
   lock.ok = true;
   $('#lock').hidden = true;
   renderMessages(true); markRead();
@@ -2755,6 +2770,7 @@ function arcDb() {
   return arc.db;
 }
 async function arcReq(mode, fn) {
+  if (mode === 'readwrite') bkSoon();
   const db = await arcDb();
   return new Promise((res, rej) => {
     const tx = db.transaction('msgs', mode);
@@ -2779,6 +2795,270 @@ function arcInit() {
   }).catch(e => { arc.ready = null; throw e; });
   return arc.ready;
 }
+
+/* ---------- backup dell'archivio nascosto ----------
+   Cifrato sul telefono (AES-GCM 256) con una chiave ricavata dalla password di coppia
+   (PBKDF2, 310.000 passaggi): al server e al file esportato arrivano solo dati illeggibili.
+   Dentro: tutti i messaggi dell'archivio e i media salvati a mano (★). */
+const bk = { key: null, timer: null, busy: null, db: null };
+function bkDb() {
+  if (!bk.db) bk.db = new Promise((res, rej) => {
+    const r = indexedDB.open('hb-bk', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return bk.db;
+}
+async function bkKv(mode, fn) {
+  const db = await bkDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('kv', mode);
+    const req = fn(tx.objectStore('kv'));
+    tx.oncomplete = () => res(req?.result);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+const bkName = () => state.brain ? `${state.brain.id}/${state.side}` : null;
+async function bkKey() {
+  if (!bkName()) return null;
+  if (bk.key?.for === bkName()) return bk.key.k;
+  const v = await bkKv('readonly', st => st.get('key:' + bkName())).catch(() => null);
+  bk.key = { for: bkName(), k: v || null };
+  return bk.key.k;
+}
+async function bkFromPassword(pw, brainId, offerRestore) {
+  const norm = pw.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(norm), 'PBKDF2', false, ['deriveKey']);
+  const k = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode('halfbrain-backup|' + brainId), iterations: 310000 },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const name = `${brainId}/${state.side}`;
+  await bkKv('readwrite', st => st.put(k, 'key:' + name));
+  bk.key = { for: name, k };
+  if (offerRestore) bkOfferRestore().catch(console.error);
+  bkSoon();
+  return k;
+}
+async function bkEnc(buf) {
+  const k = await bkKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, buf);
+  return new Blob([iv, ct], { type: 'application/octet-stream' });
+}
+async function bkDec(buf) {
+  const k = await bkKey();
+  const u = new Uint8Array(buf);
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, k, u.slice(12));
+}
+const bkUpKey = () => 'hb-bk-up-' + bkName();
+function bkUp() { try { return new Set(JSON.parse(localStorage.getItem(bkUpKey()) || '[]')); } catch { return new Set(); } }
+function bkUpSave(set) { try { localStorage.setItem(bkUpKey(), JSON.stringify([...set])); } catch { /* niente */ } }
+function bkSoon() {
+  if (!bkName()) return;
+  if (bk.key?.for !== bkName()) { bkKey().then(k => { if (k) bkSoon(); }).catch(() => {}); return; }
+  if (!bk.key.k) return;
+  clearTimeout(bk.timer);
+  bk.timer = setTimeout(() => { bk.timer = null; bkRun().catch(console.error); }, 15000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && bk.timer) { clearTimeout(bk.timer); bk.timer = null; bkRun().catch(console.error); }
+});
+async function bkRecords() {
+  await arcInit();
+  if (arc.running) await arc.running;
+  return (await arcReq('readonly', st => st.getAll())) || [];
+}
+const bkStore = () => sb.storage.from('backups');
+async function bkRun() {
+  if (!state.brain || !(await bkKey())) return null;
+  if (bk.busy) return bk.busy;
+  bk.busy = (async () => {
+    await ensureAuth();
+    const all = await bkRecords();
+    const up = bkUp(), want = new Set();
+    let bytes = 0;
+    for (const r of all) {
+      if (!r.saved || !r.data) continue;
+      want.add(r.id);
+      if (up.has(r.id)) continue;
+      const { error } = await bkStore().upload(`${bkName()}/m/${encodeURIComponent(r.id)}.bin`, await bkEnc(r.data), { upsert: true, contentType: 'application/octet-stream' });
+      if (error) throw error;
+      bytes += r.data.byteLength;
+      up.add(r.id); bkUpSave(up);
+    }
+    // i media tolti dai salvati (o eliminati) spariscono anche dal backup
+    const gone = [...up].filter(id => !want.has(id));
+    if (gone.length) {
+      await bkStore().remove(gone.map(id => `${bkName()}/m/${encodeURIComponent(id)}.bin`));
+      gone.forEach(id => up.delete(id)); bkUpSave(up);
+    }
+    const idx = { v: 1, at: new Date().toISOString(), recs: all.map(r => ({ ...r, data: undefined, bk_media: want.has(r.id) })) };
+    const { error } = await bkStore().upload(`${bkName()}/index.bin`, await bkEnc(new TextEncoder().encode(JSON.stringify(idx))), { upsert: true, contentType: 'application/octet-stream' });
+    if (error) throw error;
+    const info = { at: idx.at, n: all.length, m: want.size };
+    try { localStorage.setItem('hb-bk-last-' + bkName(), JSON.stringify(info)); } catch { /* niente */ }
+    return info;
+  })().finally(() => { bk.busy = null; });
+  return bk.busy;
+}
+async function bkIndex() {
+  const { data, error } = await bkStore().download(`${bkName()}/index.bin`);
+  if (error || !data) return null;
+  return JSON.parse(new TextDecoder().decode(await bkDec(await data.arrayBuffer())));
+}
+// rimette nell'archivio i record (e i media) che mancano; quelli già presenti restano come sono
+async function bkMerge(recs, getMedia) {
+  await arcInit();
+  let n = 0, m = 0;
+  for (const rec of recs) {
+    if (arc.ids.has(rec.id)) continue;
+    const r = { ...rec };
+    const media = r.bk_media; delete r.bk_media;
+    r.data = null;
+    if (media) { try { r.data = await getMedia(rec.id); if (r.data) m++; } catch (e) { console.error(e); } }
+    await arcReq('readwrite', st => st.put(r));
+    arc.ids.add(r.id);
+    if (r.saved) arc.saved.add(r.id);
+    n++;
+  }
+  return { n, m };
+}
+async function bkRestore() {
+  note('Ripristino in corso…');
+  const idx = await bkIndex();
+  if (!idx) return note('Nessun backup trovato');
+  const up = bkUp();
+  const res = await bkMerge(idx.recs, async id => {
+    const { data } = await bkStore().download(`${bkName()}/m/${encodeURIComponent(id)}.bin`);
+    if (!data) return null;
+    up.add(id);
+    return bkDec(await data.arrayBuffer());
+  });
+  bkUpSave(up);
+  if ($('#s-archive').classList.contains('active')) renderArchive();
+  note(res.n ? `Ripristinati ${res.n} messaggi` + (res.m ? ` e ${res.m} media` : '') : 'L\'archivio era già completo');
+}
+async function bkOfferRestore() {
+  const idx = await bkIndex().catch(() => null);
+  if (!idx?.recs?.length) return;
+  await arcInit();
+  const missing = idx.recs.filter(r => !arc.ids.has(r.id)).length;
+  if (!missing) return;
+  const when = new Date(idx.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  pickMenu(`C'è un backup del tuo archivio (${when}): ${missing} messaggi non sono su questo telefono.`, [
+    ['Ripristina', () => bkRestore().catch(e => { console.error(e); note('Ripristino non riuscito: ' + errIt(e)); })],
+    ['Non ora', null, 'dim'],
+  ]);
+}
+
+/* file da salvare dove si vuole (File, iCloud, Drive): stesso contenuto e stessa cifratura del backup */
+async function bkExportBuild() {
+  const all = await bkRecords();
+  const parts = [], recs = [];
+  let off = 0;
+  for (const r of all) {
+    const rec = { ...r, data: undefined };
+    if (r.saved && r.data) { rec.bk_off = off; rec.bk_len = r.data.byteLength; off += r.data.byteLength; parts.push(r.data); }
+    recs.push(rec);
+  }
+  const head = new TextEncoder().encode(JSON.stringify({ v: 1, at: new Date().toISOString(), recs }));
+  const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, head.byteLength);
+  const plain = await new Blob([new TextEncoder().encode('HBK1'), len, head, ...parts]).arrayBuffer();
+  const day = new Date().toISOString().slice(0, 10);
+  return new File([await bkEnc(plain)], `sync-${day}.bin`, { type: 'application/octet-stream' });
+}
+async function bkExport() {
+  note('Preparo il file…');
+  let f;
+  try { f = await bkExportBuild(); } catch (e) { console.error(e); return note('File non creato: ' + errIt(e)); }
+  // condividere richiede un tocco: il file è pronto, si sceglie dove metterlo
+  pickMenu(`File pronto (${fmtSize(f.size)}). Cifrato: si apre solo da halfbrain con la password di coppia.`, [
+    ['Salva il file…', () => {
+      if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f] }).catch(() => {});
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); }
+    }],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+$('#bk-file').onchange = async () => {
+  const f = $('#bk-file').files[0];
+  $('#bk-file').value = '';
+  if (!f) return;
+  note('Importo il file…');
+  try {
+    const plain = new Uint8Array(await bkDec(await f.arrayBuffer()));
+    if (new TextDecoder().decode(plain.slice(0, 4)) !== 'HBK1') throw new Error('formato');
+    const len = new DataView(plain.buffer, plain.byteOffset + 4, 4).getUint32(0);
+    const idx = JSON.parse(new TextDecoder().decode(plain.slice(8, 8 + len)));
+    const body = 8 + len;
+    const recs = idx.recs.map(r => ({ ...r, bk_media: r.bk_off != null }));
+    const byId = new Map(idx.recs.map(r => [r.id, r]));
+    const res = await bkMerge(recs.map(r => { const o = { ...r }; delete o.bk_off; delete o.bk_len; return o; }), async id => {
+      const r = byId.get(id);
+      return plain.slice(body + r.bk_off, body + r.bk_off + r.bk_len).buffer;
+    });
+    if ($('#s-archive').classList.contains('active')) renderArchive();
+    note(res.n ? `Importati ${res.n} messaggi` + (res.m ? ` e ${res.m} media` : '') : 'Niente di nuovo nel file');
+  } catch (e) {
+    console.error(e);
+    note(e?.name === 'OperationError' ? 'Il file non si apre con questa password' : 'File non valido');
+  }
+};
+
+// la password si chiede una volta sola per telefono, e si controlla prima di usarla
+function bkAskPassword() {
+  return new Promise(resolve => {
+    $('#bk-pw').value = ''; $('#bk-err').textContent = '';
+    $('#bk-pass').hidden = false;
+    input.blur();
+    $('#bk-pw').focus();
+    const done = v => { $('#bk-pass').hidden = true; $('#bk-pw').blur(); resolve(v); };
+    $('#bk-cancel').onclick = () => done(null);
+    $('#bk-form').onsubmit = async e => {
+      e.preventDefault();
+      const pw = $('#bk-pw').value;
+      if (!pw) return;
+      $('#bk-ok').disabled = true;
+      try {
+        const h = await passHash(pw);
+        let ok = false;
+        try { ok = JSON.parse(localStorage.getItem('hb-key') || 'null')?.h === h; } catch { /* niente */ }
+        if (!ok) { const { data } = await sb.rpc('enter_brain', { p_hash: h, p_side: state.side }); ok = data?.brain?.id === state.brain?.id; }
+        if (!ok) { $('#bk-err').textContent = 'Password sbagliata'; return; }
+        await bkFromPassword(pw, state.brain.id, false);
+        done(true);
+      } catch (err2) { $('#bk-err').textContent = errIt(err2); }
+      finally { $('#bk-ok').disabled = false; }
+    };
+  });
+}
+async function bkNeedKey() {
+  if (await bkKey()) return true;
+  return !!(await bkAskPassword());
+}
+const bkGo = fn => async () => { if (await bkNeedKey()) fn().catch(e => { console.error(e); note('Non riuscito: ' + errIt(e)); }); };
+$('#b-arc-bk').onclick = async () => {
+  const on = !!(await bkKey());
+  let last = null;
+  try { last = JSON.parse(localStorage.getItem('hb-bk-last-' + bkName()) || 'null'); } catch { /* niente */ }
+  const when = last ? new Date(last.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+  const title = !on ? 'Backup non attivo su questo telefono: serve la password di coppia, una volta sola.'
+    : when ? `Backup cifrato automatico · ultimo ${when} · ${last.n} messaggi, ${last.m} media salvati`
+    : 'Backup cifrato automatico attivo: il primo parte tra poco.';
+  pickMenu(title, [
+    ...(on ? [] : [['Attiva il backup', bkGo(async () => { note('Backup attivo'); await bkOfferRestore(); })]]),
+    ['Fai il backup adesso', bkGo(async () => {
+      note('Backup in corso…');
+      const r = await bkRun();
+      if (r) note(`Backup fatto · ${r.n} messaggi, ${r.m} media`);
+    })],
+    ['Ripristina dal backup', bkGo(bkRestore)],
+    ['Esporta file (iCloud, Drive…)', bkGo(bkExport)],
+    ['Importa da file', bkGo(async () => $('#bk-file').click())],
+    ['Chiudi', null, 'dim'],
+  ]);
+};
 
 function archive(m) {
   if (m?.nudge) return;
