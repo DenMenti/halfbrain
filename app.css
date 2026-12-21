@@ -622,3 +622,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .fk-title{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .fk-ping{transition:transform .25s}
 .fk-title.hold .fk-ping{transform:scale(1.9);transition:transform .9s linear}
+
+/* backup dell'archivio */
+.bk-pw{width:100%;margin:2px 0 6px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:16px}
+.askpop small.bk-err{color:var(--on);min-height:1em;margin-bottom:10px}
