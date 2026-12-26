@@ -1531,35 +1531,72 @@ function lockId() { try { return localStorage.getItem('hb-lock') || ''; } catch 
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 function lockLabel() { $('#b-lock').textContent = lockId() ? 'Face ID: on' : 'Face ID: off'; }
+// su iPhone una richiesta Face ID rimasta a metà (app andata in background, doppio tocco)
+// blocca anche le successive: ce n'è sempre una sola, e quella vecchia viene annullata
+let faceAbort = null;
+function faceCancel() { try { faceAbort?.abort(); } catch { /* niente */ } faceAbort = null; }
 async function faceCheck() {
   const id = lockId();
   if (!id) return true;
-  const cred = await navigator.credentials.get({ publicKey: {
-    challenge: crypto.getRandomValues(new Uint8Array(32)),
-    allowCredentials: [{ type: 'public-key', id: unb64u(id) }],
-    userVerification: 'required', timeout: 60000,
-  } });
-  return !!cred;
+  faceCancel();
+  const ctl = new AbortController();
+  faceAbort = ctl;
+  // se Face ID non risponde entro 25 secondi si chiude la richiesta, così si può riprovare
+  const guard = setTimeout(() => {
+    if (faceAbort !== ctl) return;
+    const e = new Error('timeout'); e.name = 'TimeoutError'; ctl.abort(e);
+    // se iPhone non chiude comunque la richiesta, il pulsante torna utilizzabile lo stesso
+    const bt = $('#lock-go'); if (bt) { bt.disabled = false; bt.textContent = 'Sblocca con Face ID'; }
+    if (!$('#lock').hidden) $('#lock-err').textContent = 'Face ID non ha risposto: tocca di nuovo.';
+  }, 25000);
+  try {
+    const cred = await navigator.credentials.get({ signal: ctl.signal, publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: 'public-key', id: unb64u(id), transports: ['internal'] }],
+      userVerification: 'required', timeout: 30000,
+    } });
+    return !!cred;
+  } finally {
+    clearTimeout(guard);
+    if (faceAbort === ctl) faceAbort = null;
+  }
 }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') return;
+  if (faceAbort) faceCancel();
+  // tornando nell'app il pulsante deve essere di nuovo pronto
+  const b = $('#lock-go'); if (b) { b.disabled = false; b.textContent = 'Sblocca con Face ID'; }
+});
 function showLock() {
   $('#lock').hidden = false;
   $('#lock-pw').hidden = true;
   $('#lock-alt').hidden = false;
   $('#lock-err').textContent = '';
+  $('#lock-go').disabled = false; $('#lock-go').textContent = 'Sblocca con Face ID';
   input.blur();
 }
 async function tryUnlock() {
+  const b = $('#lock-go');
+  if (b.disabled) return;   // un tocco alla volta: un secondo tocco farebbe saltare la richiesta in corso
   $('#lock-err').textContent = '';
+  b.disabled = true; b.textContent = 'Face ID…';
   try {
     if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); setTimeout(nextAskPop, 400); }
   } catch (e) {
     console.error(e);
-    $('#lock-err').textContent = e?.name === 'NotAllowedError' ? 'Annullato. Riprova o usa la password.' : 'Face ID non disponibile: usa la password.';
+    const n = e?.name || '';
+    $('#lock-err').textContent =
+      n === 'AbortError' || n === 'TimeoutError' || /timeout/i.test(String(e?.message)) ? 'Face ID non ha risposto: tocca di nuovo.'
+      : n === 'NotAllowedError' ? 'Non riuscito. Tocca di nuovo o usa la password.'
+      : n === 'InvalidStateError' ? 'Face ID era ancora occupato: tocca di nuovo.'
+      : 'Face ID non disponibile: usa la password.';
+  } finally {
+    b.disabled = false; b.textContent = 'Sblocca con Face ID';
   }
 }
 $('#lock-go').onclick = tryUnlock;
-$('#lock-back').onclick = () => { $('#lock').hidden = true; showFake(); };
-$('#lock-alt').onclick = () => { $('#lock-pw').hidden = false; $('#lock-alt').hidden = true; setTimeout(() => $('#lock-input').focus(), 50); };
+$('#lock-back').onclick = () => { faceCancel(); $('#lock').hidden = true; showFake(); };
+$('#lock-alt').onclick = () => { faceCancel(); $('#lock-pw').hidden = false; $('#lock-alt').hidden = true; setTimeout(() => $('#lock-input').focus(), 50); };
 $('#lock-pw').onsubmit = async e => {
   e.preventDefault();
   const pw = $('#lock-input').value;
