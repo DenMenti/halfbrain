@@ -2954,8 +2954,8 @@ async function bkRecordsLite() {
 }
 // impronta del backup sul server (cambia a ogni scrittura): costa poco e evita di riscaricarlo
 async function bkRemoteTag() {
-  const { data, error } = await bkStore().list(bkName(), { limit: 100, search: 'index.bin' });
-  if (error) throw error;
+  const { data, error } = await bkStore().list(bkName(), { limit: 100, search: 'index.bin' }).catch(e => ({ error: e }));
+  if (error) return 'unknown-' + Date.now();   // se l'elenco non riesce si fa la sincronizzazione completa
   const f = (data || []).find(x => x.name === 'index.bin');
   return f ? String(f.metadata?.eTag || f.updated_at || '') + '|' + (f.metadata?.size || '') : 'none';
 }
