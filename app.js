@@ -506,6 +506,7 @@ function errIt(e) {
   if (/row-level security|JWT|not authenticated|401|42501/i.test(m) || e?.code === '42501') return 'la connessione si era interrotta, riprova';
   if (/Failed to fetch|NetworkError|network|Load failed/i.test(m)) return 'niente rete in questo momento';
   if (/too large|Payload|413/i.test(m)) return 'il file è troppo grande';
+  if (m === 'bk-key') return 'la password di coppia non apre questo backup';
   if (/Messaggio non (modificabile|eliminabile)/.test(m)) return 'il messaggio non c\'è più';
   return m.length > 80 ? 'errore del server' : m;
 }
@@ -2883,6 +2884,8 @@ async function bkTomb(ids) {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && bk.timer) { clearTimeout(bk.timer); bk.timer = null; bkRun().catch(console.error); }
+  // tornando nell'app si prende subito quello che hanno salvato gli altri dispositivi
+  if (document.visibilityState === 'visible' && state.brain) bkSoon(1500);
 });
 async function bkRecords() {
   await arcInit();
@@ -2901,7 +2904,9 @@ async function bkRun() {
   if (bk.busy) return bk.busy;
   bk.busy = (async () => {
     await ensureAuth();
-    const remote = await bkIndex().catch(() => null);
+    let remote;
+    try { remote = await bkIndex(); }
+    catch (e) { if (e.bkKey) { await bkKeyBad(); return null; } throw e; }
     let all = await bkRecords();
     let changed = false;
     bk.syncing = true;   // le scritture fatte qui non devono far ripartire la sincronizzazione
@@ -2977,10 +2982,26 @@ async function bkRun() {
   })().finally(() => { bk.busy = null; });
   return bk.busy;
 }
+// null = non c'è ancora nessun backup; un errore di rete o una chiave diversa fermano tutto,
+// così un dispositivo non sovrascrive mai il backup degli altri con il solo suo archivio
 async function bkIndex() {
   const { data, error } = await bkStore().download(`${bkName()}/index.bin`);
-  if (error || !data) return null;
-  return JSON.parse(new TextDecoder().decode(await bkDec(await data.arrayBuffer())));
+  if (error) {
+    const st = String(error.statusCode || error.status || error.originalError?.status || '');
+    if (/not.?found|does not exist|404/i.test(String(error.message || '') + ' ' + st) || st === '400' && /object/i.test(String(error.message || ''))) return null;
+    throw error;
+  }
+  if (!data) return null;
+  let plain;
+  try { plain = await bkDec(await data.arrayBuffer()); }
+  catch { const e = new Error('bk-key'); e.bkKey = true; throw e; }
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+// la chiave di questo dispositivo non apre il backup: la si dimentica e si chiede di nuovo la password
+async function bkKeyBad() {
+  await bkKv('readwrite', st => st.delete('key:' + bkName())).catch(() => {});
+  bk.key = { for: bkName(), k: null };
+  note('La password di coppia di questo dispositivo non apre il backup: Archivio → Backup → Attiva e riscrivila');
 }
 // rimette nell'archivio i record (e i media) che mancano; quelli già presenti restano come sono
 async function bkMerge(recs, getMedia) {
