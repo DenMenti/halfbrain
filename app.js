@@ -88,7 +88,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </main>
   <footer class="arc-foot">
     <span id="arc-count"></span><button id="b-arc-bk">Backup</button><button id="b-arc-sel">Seleziona</button>
-    <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Seleziona tutti</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
+    <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Seleziona tutti</button><button id="b-sel-star" disabled>★</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
   </footer>
 </section>
 
@@ -674,7 +674,9 @@ async function startChat() {
   if (state.myOn) ensurePush(false).catch(console.error);   // rinnova l'iscrizione senza chiedere
   touchSeen();
   arcInit().catch(console.error);
+  bkSoon(4000);
 }
+setInterval(() => { if (document.visibilityState === 'visible') bkSoon(0); }, 5 * 60e3);
 
 async function loadStatus() {
   const { data } = await sb.from('half_status').select('*').eq('brain_id', state.brain.id);
@@ -1990,7 +1992,7 @@ function dropOnce(id) {
 // salva direttamente nell'archivio (istantanee e storie), già tra i salvati
 async function arcPut(rec) {
   await arcInit().catch(console.error);
-  rec = { saved: true, archived_at: new Date().toISOString(), ...rec };
+  rec = { saved: true, saved_at: Date.now(), archived_at: new Date().toISOString(), ...rec };
   try {
     await arcReq('readwrite', st => st.put(rec));
     arc.ids.add(rec.id);
@@ -2854,12 +2856,30 @@ async function bkDec(buf) {
 const bkUpKey = () => 'hb-bk-up-' + bkName();
 function bkUp() { try { return new Set(JSON.parse(localStorage.getItem(bkUpKey()) || '[]')); } catch { return new Set(); } }
 function bkUpSave(set) { try { localStorage.setItem(bkUpKey(), JSON.stringify([...set])); } catch { /* niente */ } }
-function bkSoon() {
-  if (!bkName()) return;
-  if (bk.key?.for !== bkName()) { bkKey().then(k => { if (k) bkSoon(); }).catch(() => {}); return; }
+function bkSoon(wait = 15000) {
+  if (!bkName() || bk.syncing) return;
+  if (bk.key?.for !== bkName()) { bkKey().then(k => { if (k) bkSoon(wait); }).catch(() => {}); return; }
   if (!bk.key.k) return;
+  const due = Date.now() + wait;
+  if (bk.timer && bk.due <= due) return;   // c'è già una sincronizzazione prevista prima
   clearTimeout(bk.timer);
-  bk.timer = setTimeout(() => { bk.timer = null; bkRun().catch(console.error); }, 15000);
+  bk.due = due;
+  bk.timer = setTimeout(() => { bk.timer = null; bkRun().catch(console.error); }, wait);
+}
+// segni delle eliminazioni (id + ora), condivisi con gli altri dispositivi tramite il backup
+async function bkTombs() { return (await bkKv('readonly', st => st.get('del:' + bkName())).catch(() => null)) || []; }
+async function bkTombSave(map) {
+  const list = [...map].map(([id, at]) => ({ id, at })).sort((a, b) => b.at - a.at).slice(0, 5000);
+  await bkKv('readwrite', st => st.put(list, 'del:' + bkName()));
+  return list;
+}
+async function bkTomb(ids) {
+  if (!bkName() || !ids.length) return;
+  const m = new Map((await bkTombs()).map(t => [t.id, t.at]));
+  const at = Date.now();
+  ids.forEach(id => m.set(id, at));
+  await bkTombSave(m);
+  bkSoon();
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && bk.timer) { clearTimeout(bk.timer); bk.timer = null; bkRun().catch(console.error); }
@@ -2870,35 +2890,90 @@ async function bkRecords() {
   return (await arcReq('readonly', st => st.getAll())) || [];
 }
 const bkStore = () => sb.storage.from('backups');
+async function bkMedia(id) {
+  const { data } = await bkStore().download(`${bkName()}/m/${encodeURIComponent(id)}.bin`);
+  return data ? bkDec(await data.arrayBuffer()) : null;
+}
+// Sincronizza: legge il backup (scritto anche dagli altri dispositivi della stessa persona),
+// porta qui quello che manca, applica ★ ed eliminazioni più recenti, poi scrive l'unione.
 async function bkRun() {
   if (!state.brain || !(await bkKey())) return null;
   if (bk.busy) return bk.busy;
   bk.busy = (async () => {
     await ensureAuth();
-    const all = await bkRecords();
-    const up = bkUp(), want = new Set();
-    let bytes = 0;
-    for (const r of all) {
-      if (!r.saved || !r.data) continue;
-      want.add(r.id);
-      if (up.has(r.id)) continue;
-      const { error } = await bkStore().upload(`${bkName()}/m/${encodeURIComponent(r.id)}.bin`, await bkEnc(r.data), { upsert: true, contentType: 'application/octet-stream' });
-      if (error) throw error;
-      bytes += r.data.byteLength;
-      up.add(r.id); bkUpSave(up);
-    }
-    // i media tolti dai salvati (o eliminati) spariscono anche dal backup
-    const gone = [...up].filter(id => !want.has(id));
-    if (gone.length) {
-      await bkStore().remove(gone.map(id => `${bkName()}/m/${encodeURIComponent(id)}.bin`));
-      gone.forEach(id => up.delete(id)); bkUpSave(up);
-    }
-    const idx = { v: 1, at: new Date().toISOString(), recs: all.map(r => ({ ...r, data: undefined, bk_media: want.has(r.id) })) };
-    const { error } = await bkStore().upload(`${bkName()}/index.bin`, await bkEnc(new TextEncoder().encode(JSON.stringify(idx))), { upsert: true, contentType: 'application/octet-stream' });
-    if (error) throw error;
-    const info = { at: idx.at, n: all.length, m: want.size };
-    try { localStorage.setItem('hb-bk-last-' + bkName(), JSON.stringify(info)); } catch { /* niente */ }
-    return info;
+    const remote = await bkIndex().catch(() => null);
+    let all = await bkRecords();
+    let changed = false;
+    bk.syncing = true;   // le scritture fatte qui non devono far ripartire la sincronizzazione
+    try {
+      // eliminazioni: unione dei segni locali e remoti
+      const tomb = new Map((await bkTombs()).map(t => [t.id, t.at]));
+      for (const t of remote?.del || []) if (!(tomb.get(t.id) >= t.at)) tomb.set(t.id, t.at);
+      const tombList = await bkTombSave(tomb);
+      const local = new Map(all.map(r => [r.id, r]));
+      const dead = all.filter(r => tomb.has(r.id)).map(r => r.id);
+      if (dead.length) {
+        await arcReq('readwrite', st => dead.forEach(id => st.delete(id)));
+        dead.forEach(id => { local.delete(id); arc.saved.delete(id); arc.ids.add(id); });
+        changed = true;
+      }
+      // cosa c'è davvero sul server lo dice l'indice; senza indice vale la memoria locale
+      const up = remote ? new Set() : bkUp();
+      for (const rr of remote?.recs || []) {
+        if (tomb.has(rr.id)) continue;
+        if (rr.bk_media) up.add(rr.id);   // quel media sul server c'è già
+        const lr = local.get(rr.id);
+        if (!lr) {
+          const r = { ...rr, data: null };
+          delete r.bk_media;
+          if (rr.bk_media) r.data = await bkMedia(rr.id).catch(() => null);
+          await arcReq('readwrite', st => st.put(r));
+          local.set(r.id, r); arc.ids.add(r.id);
+          if (r.saved) arc.saved.add(r.id);
+          changed = true;
+        } else if ((rr.saved_at || 0) > (lr.saved_at || 0)) {
+          lr.saved = !!rr.saved; lr.saved_at = rr.saved_at;
+          if (lr.saved && !lr.data && rr.bk_media) lr.data = await bkMedia(rr.id).catch(() => null);
+          await arcReq('readwrite', st => st.put(lr));
+          if (lr.saved) arc.saved.add(lr.id); else arc.saved.delete(lr.id);
+          changed = true;
+        }
+      }
+      all = [...local.values()];
+      // media dei salvati: si carica solo quello che il server non ha ancora
+      const want = new Set();
+      for (const r of all) {
+        if (!r.saved) continue;
+        if (up.has(r.id)) { want.add(r.id); continue; }
+        if (!r.data) continue;
+        const { error } = await bkStore().upload(`${bkName()}/m/${encodeURIComponent(r.id)}.bin`, await bkEnc(r.data), { upsert: true, contentType: 'application/octet-stream' });
+        if (error) throw error;
+        up.add(r.id); want.add(r.id); bkUpSave(up);
+      }
+      // i media non più salvati da nessuna parte spariscono dal server
+      const gone = [...up].filter(id => !want.has(id));
+      if (gone.length) {
+        await bkStore().remove(gone.map(id => `${bkName()}/m/${encodeURIComponent(id)}.bin`));
+        gone.forEach(id => up.delete(id));
+      }
+      bkUpSave(up);
+      const recs = all.map(r => ({ ...r, data: undefined, bk_media: want.has(r.id) })).sort((x, y) => x.id < y.id ? -1 : 1);
+      // se niente è cambiato rispetto all'ultima scrittura, non si riscrive
+      const sig = `${recs.length}|${recs.reduce((n, r) => n + (r.saved ? 1 : 0), 0)}|${recs.reduce((n, r) => n + (r.saved_at || 0), 0)}|${tombList.length}|${recs.at(-1)?.id || ''}`;
+      let last = null;
+      try { last = JSON.parse(localStorage.getItem('hb-bk-last-' + bkName()) || 'null'); } catch { /* niente */ }
+      let at = remote?.at || new Date().toISOString();
+      if (!(last?.sig === sig && remote?.at === last?.at)) {
+        at = new Date().toISOString();
+        const idx = { v: 2, at, recs, del: tombList };
+        const { error } = await bkStore().upload(`${bkName()}/index.bin`, await bkEnc(new TextEncoder().encode(JSON.stringify(idx))), { upsert: true, contentType: 'application/octet-stream' });
+        if (error) throw error;
+      }
+      const info = { at, n: all.length, m: want.size, sig };
+      try { localStorage.setItem('hb-bk-last-' + bkName(), JSON.stringify(info)); } catch { /* niente */ }
+      if (changed && $('#s-archive').classList.contains('active')) renderArchive();
+      return info;
+    } finally { bk.syncing = false; }
   })().finally(() => { bk.busy = null; });
   return bk.busy;
 }
@@ -3044,14 +3119,14 @@ $('#b-arc-bk').onclick = async () => {
   try { last = JSON.parse(localStorage.getItem('hb-bk-last-' + bkName()) || 'null'); } catch { /* niente */ }
   const when = last ? new Date(last.at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
   const title = !on ? 'Backup non attivo su questo telefono: serve la password di coppia, una volta sola.'
-    : when ? `Backup cifrato automatico · ultimo ${when} · ${last.n} messaggi, ${last.m} media salvati`
+    : when ? `Backup e sincronizzazione tra i tuoi dispositivi · ultimo ${when} · ${last.n} messaggi, ${last.m} media salvati`
     : 'Backup cifrato automatico attivo: il primo parte tra poco.';
   pickMenu(title, [
     ...(on ? [] : [['Attiva il backup', bkGo(async () => { note('Backup attivo'); await bkOfferRestore(); })]]),
-    ['Fai il backup adesso', bkGo(async () => {
-      note('Backup in corso…');
+    ['Sincronizza adesso', bkGo(async () => {
+      note('Sincronizzo…');
       const r = await bkRun();
-      if (r) note(`Backup fatto · ${r.n} messaggi, ${r.m} media`);
+      if (r) note(`Fatto · ${r.n} messaggi, ${r.m} media salvati`);
     })],
     ['Ripristina dal backup', bkGo(bkRestore)],
     ['Esporta file (iCloud, Drive…)', bkGo(bkExport)],
@@ -3113,6 +3188,7 @@ async function arcSetSaved(id, on) {
   const rec = await arcReq('readonly', st => st.get(id));
   if (!rec) return note('Archiviazione non riuscita');
   rec.saved = on;
+  rec.saved_at = Date.now();
   await arcReq('readwrite', st => st.put(rec));
   if (on) arc.saved.add(id); else arc.saved.delete(id);
   note(on ? 'Salvato nell\'archivio' : 'Tolto dai salvati');
@@ -3146,6 +3222,7 @@ $('#a-del').onclick = async () => {
     if (arc.running) await arc.running;
     await arcReq('readwrite', st => st.delete(id));
   } catch (e) { console.error(e); }
+  bkTomb([id]).catch(console.error);
   arc.ids.delete(id);
   arc.saved.delete(id);
   navigator.vibrate?.(15);
@@ -3487,6 +3564,8 @@ function arcSelPaint() {
   $$sel().forEach(el => el.classList.toggle('sel', arc.sel.has(selKey(el))));
   const n = arc.sel.size;
   $('#b-sel-del').disabled = !n;
+  $('#b-sel-star').disabled = !n;
+  $('#b-sel-star').textContent = n && [...arc.sel].every(id => arc.saved.has(id)) ? '☆ Togli' : '★ Salva';
   $('#b-sel-del').textContent = n ? `Elimina (${n})` : 'Elimina';
   const all = $$sel().length && [...new Set($$sel().map(selKey))].every(id => arc.sel.has(id));
   $('#b-sel-all').textContent = all ? 'Deseleziona tutti' : 'Seleziona tutti';
@@ -3515,11 +3594,34 @@ $('#b-sel-del').onclick = async () => {
     + '\nNon si può annullare.')) return;
   try {
     await arcReq('readwrite', st => { ids.forEach(id => st.delete(id)); });
+    bkTomb(ids).catch(console.error);
     // arc.ids resta: così un messaggio ancora sul server non torna nell'archivio
     ids.forEach(id => arc.saved.delete(id));
     navigator.vibrate?.(15);
     note(ids.length === 1 ? 'Eliminato' : `Eliminati ${ids.length} elementi`);
   } catch (e) { console.error(e); note('Eliminazione non riuscita'); }
+  arc.sel = new Set();
+  renderArchive();
+};
+// ★ su tutti i selezionati (se lo sono già tutti, li toglie dai salvati)
+$('#b-sel-star').onclick = async () => {
+  const ids = [...arc.sel];
+  if (!ids.length) return;
+  const on = !ids.every(id => arc.saved.has(id));
+  let n = 0;
+  for (const id of ids) {
+    try {
+      const rec = await arcReq('readonly', st => st.get(id));
+      if (!rec) continue;
+      rec.saved = on;
+      rec.saved_at = Date.now();
+      await arcReq('readwrite', st => st.put(rec));
+      if (on) arc.saved.add(id); else arc.saved.delete(id);
+      n++;
+    } catch (e) { console.error(e); }
+  }
+  navigator.vibrate?.(10);
+  note(on ? (n === 1 ? 'Salvato' : `${n} salvati`) : (n === 1 ? 'Tolto dai salvati' : `${n} tolti dai salvati`));
   arc.sel = new Set();
   renderArchive();
 };
@@ -3539,7 +3641,7 @@ document.querySelectorAll('#arc-tabs button, #arc-all, #arc-saved').forEach(b =>
   b.addEventListener('click', () => { if (arc.sel) arc.sel = new Set(); }, true));
 $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive').classList.remove('selecting'); }, true);
 
-// tieni premuto un messaggio dell'archivio per eliminarlo (con conferma)
+// tieni premuto un messaggio dell'archivio: salvarlo (★), copiarlo o eliminarlo
 {
   let t = null, start = null;
   const box = $('#arc-list');
@@ -3559,10 +3661,25 @@ $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive
     t = setTimeout(async () => {
       t = null;
       navigator.vibrate?.(12);
-      if (!confirm('Eliminare questo messaggio dall\'archivio?')) return;
-      await arcReq('readwrite', st => st.delete(el.dataset.id)).catch(console.error);
-      arc.saved.delete(el.dataset.id);
-      renderArchive();
+      const id = el.dataset.id;
+      const rec = await arcReq('readonly', st => st.get(id)).catch(() => null);
+      if (!rec) return;
+      const saved = arc.saved.has(id);
+      pickMenu(rec.body ? (rec.body.length > 80 ? rec.body.slice(0, 80) + '…' : rec.body) : (rec.file_name || 'Messaggio'), [
+        [saved ? '☆ Togli dai salvati' : '★ Salva', async () => {
+          await arcSetSaved(id, !saved).catch(e => { console.error(e); note('Non riuscito'); });
+          renderArchive();
+        }],
+        ...(rec.body ? [['Copia il testo', () => navigator.clipboard?.writeText(rec.body).then(() => note('Copiato'), () => note('Copia non riuscita'))]] : []),
+        ['Elimina dall\'archivio', async () => {
+          if (!confirm('Eliminare questo messaggio dall\'archivio?')) return;
+          await arcReq('readwrite', st => st.delete(id)).catch(console.error);
+          bkTomb([id]).catch(console.error);
+          arc.saved.delete(id);
+          renderArchive();
+        }, 'danger'],
+        ['Annulla', null, 'dim'],
+      ]);
     }, 600);
   });
   box.addEventListener('pointermove', e => {
