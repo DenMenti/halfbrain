@@ -76,6 +76,23 @@ document.body.insertAdjacentHTML('afterbegin', `
   <pre class="fk-log" id="fk-log"></pre>
 </section>
 
+<section class="screen" id="s-capsule">
+  <header class="arc-head">
+    <button class="arc-back" id="b-capv-back">‹ Chat</button>
+    <b>◷ Time capsule</b>
+    <span></span>
+  </header>
+  <main>
+    <div class="capv" id="capv"></div>
+  </main>
+</section>
+
+<div class="cap-pick" id="cap-pick" hidden>
+  <div class="cap-pick-head"><button id="cap-pick-x">Annulla</button><b>Dall'archivio</b>
+    <div class="seg"><button id="cap-pick-saved" class="on">Salvati</button><button id="cap-pick-all">Tutte</button></div></div>
+  <div class="cap-pick-grid" id="cap-pick-grid"></div>
+</div>
+
 <section class="screen" id="s-archive">
   <header class="arc-head">
     <button class="arc-back" id="b-arc-back">‹ Chat</button>
@@ -222,7 +239,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <p class="cap-q" id="cap-q"></p>
     <textarea id="cap-text" rows="5" maxlength="2000" placeholder="Scrivi qui. Nessuno lo leggerà prima del 31 dicembre, nemmeno tu."></textarea>
     <div class="cap-label">Come ti senti</div>
-    <div class="cap-moods" id="cap-moods"><button data-m="felice" style="--mc:#f2c94c"><i></i>Felice</button><button data-m="innamorato" style="--mc:#e9675f"><i></i>Innamorato/a</button><button data-m="sereno" style="--mc:#6fcf97"><i></i>Sereno/a</button><button data-m="stanco" style="--mc:#9aa0a6"><i></i>Stanco/a</button><button data-m="nostalgico" style="--mc:#bb86fc"><i></i>Nostalgico/a</button><button data-m="ansia" style="--mc:#f2994a"><i></i>In ansia</button><button data-m="triste" style="--mc:#56ccf2"><i></i>Triste</button><button data-m="arrabbiato" style="--mc:#eb5757"><i></i>Arrabbiato/a</button></div>
+    <div class="cap-moods" id="cap-moods"><button data-m="felice" style="--mc:#f2c94c" aria-label="Felice">😊</button><button data-m="innamorato" style="--mc:#e9675f" aria-label="Innamorato/a">🥰</button><button data-m="sereno" style="--mc:#6fcf97" aria-label="Sereno/a">😌</button><button data-m="stanco" style="--mc:#9aa0a6" aria-label="Stanco/a">😴</button><button data-m="nostalgico" style="--mc:#bb86fc" aria-label="Nostalgico/a">🥹</button><button data-m="ansia" style="--mc:#f2994a" aria-label="In ansia">😰</button><button data-m="triste" style="--mc:#56ccf2" aria-label="Triste">😢</button><button data-m="arrabbiato" style="--mc:#eb5757" aria-label="Arrabbiato/a">😠</button></div>
     <button class="cap-add" id="cap-music"><img alt="" hidden><span></span></button>
     <button class="cap-add" id="cap-photo"><img alt="" hidden><span></span></button>
     <input type="file" id="cap-file" accept="image/*" hidden>
@@ -242,6 +259,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <button class="toggle" id="b-toggle" aria-label="Disponibilità">
         <span class="knob"></span><span id="toggle-label">OFF</span>
       </button>
+      <button class="cap-dot" id="b-capdot" aria-label="Time capsule" hidden>◷<i></i></button>
       <button class="panic" id="b-panic" aria-label="Cancella la chat da questo dispositivo">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>
       </button>
@@ -255,13 +273,13 @@ document.body.insertAdjacentHTML('afterbegin', `
       <span><i class="dot" id="other-dot"></i><span id="other-online">offline</span></span>
     </div>
   </header>
-  <button class="cap-pill" id="cap-pill" hidden></button>
+
   <div class="nudge-pop" id="nudge-pop" hidden><div class="np-dots"><i></i><i></i></div><b>Ti sto pensando</b><span id="np-who"></span></div>
   <div class="menu" id="menu" hidden>
     <button id="b-nudge">Ti penso</button>
     <button id="b-call">Chiama</button>
     <button id="b-vcall">Videochiama</button>
-    <button id="b-cap" hidden>Time capsule</button>
+    <button id="b-cap">Time capsule</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
@@ -2396,7 +2414,7 @@ function openChat() {
   stopFake();
   if (!$('#s-chat').classList.contains('active')) pickNames();
   state.disguised = false;
-  setTimeout(capPaintBadges, 0);
+  setTimeout(() => { capPaintBadges(); capAuto(); }, 300);
   state.unlocked = true;
   show('s-chat');
   if (lock.fromFake && lockId()) showLock();
@@ -5316,9 +5334,9 @@ document.addEventListener('visibilitychange', () => {
    Due volte al mese il server apre una capsula (stesso momento per tutti e due): 6 ore per
    scrivere, scegliere un mood, un brano, una foto. Resta sigillata fino al 31 dicembre. */
 const CAP_MOODS = [
-  ['felice', 'Felice', '#f2c94c'], ['innamorato', 'Innamorato/a', '#e9675f'], ['sereno', 'Sereno/a', '#6fcf97'],
-  ['stanco', 'Stanco/a', '#9aa0a6'], ['nostalgico', 'Nostalgico/a', '#bb86fc'], ['ansia', 'In ansia', '#f2994a'],
-  ['triste', 'Triste', '#56ccf2'], ['arrabbiato', 'Arrabbiato/a', '#eb5757'],
+  ['felice', 'Felice', '#f2c94c', '😊'], ['innamorato', 'Innamorato/a', '#e9675f', '🥰'], ['sereno', 'Sereno/a', '#6fcf97', '😌'],
+  ['stanco', 'Stanco/a', '#9aa0a6', '😴'], ['nostalgico', 'Nostalgico/a', '#bb86fc', '🥹'], ['ansia', 'In ansia', '#f2994a', '😰'],
+  ['triste', 'Triste', '#56ccf2', '😢'], ['arrabbiato', 'Arrabbiato/a', '#eb5757', '😠'],
 ];
 const capMood = k => CAP_MOODS.find(m => m[0] === k);
 const cap = { row: null, mine: null, mood: null, music: null, photo: null, photoUrl: null, tick: null, lastCheck: 0 };
@@ -5331,10 +5349,11 @@ function capLeft() {
 }
 function capPaintBadges() {
   const open = !!cap.row && Date.parse(cap.row.closes_at) > Date.now();
-  const pill = $('#cap-pill');
-  pill.hidden = !open || state.disguised;
-  if (open) pill.textContent = cap.mine ? `◷ Capsula sigillata · modificabile ancora ${capLeft()}` : `◷ Time capsule · ancora ${capLeft()}`;
-  $('#b-cap').hidden = !open;
+  const dot = $('#b-capdot');
+  dot.hidden = !open;
+  dot.classList.toggle('todo', open && !cap.mine);
+  $('#b-cap').textContent = open ? (cap.mine ? 'Time capsule · sigillata' : 'Time capsule · da compilare') : 'Time capsule';
+  if ($('#s-capsule').classList.contains('active')) capvRender();
   const fk = $('#fk-cap');
   fk.hidden = !open || !state.disguised || !!cap.mine;
   if (open) fk.querySelector('em').textContent = `scade tra ${capLeft()} · tieni premuto per aprire`;
@@ -5356,14 +5375,17 @@ async function capCheck(force) {
   clearInterval(cap.tick);
   if (cap.row) cap.tick = setInterval(capPaintBadges, 30000);
   capPaintBadges();
-  // appena arriva, si apre da sola una volta (su ON)
-  if (cap.row && !cap.mine && !state.disguised) {
-    const k = 'hb-cap-seen-' + cap.row.id;
-    let seen = false;
-    try { seen = !!localStorage.getItem(k); localStorage.setItem(k, '1'); } catch { /* niente */ }
-    if (!seen) capOpen();
-  }
+  capAuto();
   wrCheck().catch(console.error);
+}
+// appena arriva, si apre da sola una volta, quando si è in chat (su ON)
+function capAuto() {
+  if (!cap.row || cap.mine || state.disguised || !$('#s-chat').classList.contains('active')) return;
+  if (Date.parse(cap.row.closes_at) <= Date.now()) return;
+  const k = 'hb-cap-seen-' + cap.row.id;
+  let seen = false;
+  try { seen = !!localStorage.getItem(k); localStorage.setItem(k, '1'); } catch { /* niente */ }
+  if (!seen) capOpen();
 }
 
 function capOpen() {
@@ -5429,6 +5451,7 @@ async function capSave() {
     });
     if (error) throw error;
     cap.mine = Array.isArray(data) ? data[0] : data;
+    try { localStorage.setItem('hb-cap-done-' + cap.row.id, '1'); } catch { /* niente */ }
     capClose();
     note('Sigillata fino al 31 dicembre ◷');
     if (state.disguised) fkLine(Date.now(), 'coordinator: backup programmato confermato');
@@ -5570,18 +5593,18 @@ async function wrOpen(y = wrUnsealYear()) {
   }
   const bars = n => {
     const tot = Object.values(n).reduce((a, b) => a + b, 0) || 1;
-    return CAP_MOODS.filter(m => n[m[0]]).map(m => `<div class="wr-bar"><i style="width:${Math.round(n[m[0]] / tot * 100)}%;background:${m[2]}"></i><span>${m[1]} · ${n[m[0]]}</span></div>`).join('') || '<p class="wr-hint">nessun mood scelto</p>';
+    return CAP_MOODS.filter(m => n[m[0]]).map(m => `<div class="wr-bar"><i style="width:${Math.round(n[m[0]] / tot * 100)}%;background:${m[2]}"></i><span>${m[3]} ${n[m[0]]}</span></div>`).join('') || '<p class="wr-hint">nessun mood scelto</p>';
   };
   if (all.length) slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Il vostro umore</div>
-    <h3>Tu${top(mineM) ? ': soprattutto ' + capMood(top(mineM))[1].toLowerCase() : ''}</h3>${bars(mineM)}
-    <h3>L'altra metà${top(otherM) ? ': soprattutto ' + capMood(top(otherM))[1].toLowerCase() : ''}</h3>${bars(otherM)}` });
+    <h3>Tu${top(mineM) ? ' · soprattutto ' + capMood(top(mineM))[3] : ''}</h3>${bars(mineM)}
+    <h3>L'altra metà${top(otherM) ? ' · soprattutto ' + capMood(top(otherM))[3] : ''}</h3>${bars(otherM)}` });
   for (const c of used) {
     const pair = byCap.get(c.id);
     const day = new Date(c.opens_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', timeZone: 'Europe/Rome' });
     const card = (e, who) => {
       if (!e) return `<div class="wr-card empty"><b>${who}</b><p>non ha risposto</p></div>`;
       const m = capMood(e.mood);
-      return `<div class="wr-card" style="--mc:${m?.[2] || '#888'}"><b>${who}${m ? ` · <span class="wr-mood">${m[1]}</span>` : ''}</b>
+      return `<div class="wr-card" style="--mc:${m?.[2] || '#888'}"><b>${who}${m ? ` · <span class="wr-mood">${m[3]}</span>` : ''}</b>
         ${e.photo_path ? `<img class="wr-ph" data-path="${encodeURIComponent(e.photo_path)}" alt="">` : ''}
         <p class="wr-txt"></p>
         ${e.music ? `<a class="wr-song" href="https://open.spotify.com/${e.music}" target="_blank" rel="noopener">${e.music_art ? `<img src="${e.music_art}" alt="">` : ''}<span></span></a>` : ''}</div>`;
@@ -5626,8 +5649,9 @@ async function wrShow() {
 function wrClose() { $('#wr').hidden = true; $('#wr-slide').innerHTML = ''; }
 
 // ---- comandi
-$('#cap-pill').onclick = () => capOpen();
-$('#b-cap').onclick = e => { e.stopPropagation(); capOpen(); };
+$('#b-cap').onclick = e => { e.stopPropagation(); capvOpen(); };
+$('#b-capdot').onclick = () => capvOpen();
+$('#b-capv-back').onclick = () => openChat();
 $('#b-wrapped').onclick = e => { e.stopPropagation(); wrOpen(); };
 $('#cap-later').onclick = () => capClose();
 $('#cap-save').onclick = () => capSave();
@@ -5650,7 +5674,100 @@ $('#cap-music').onclick = async () => {
   cap.music = { ref, title: (info?.title || 'Brano su Spotify').slice(0, 300), art };
   capPaint();
 };
-$('#cap-photo').onclick = () => $('#cap-file').click();
+$('#cap-photo').onclick = () => {
+  const has = !!cap.photoUrl || !!cap.keepPhoto;
+  pickMenu('Foto della capsula', [
+    ['Scatta o scegli dal telefono', () => $('#cap-file').click()],
+    ['Scegli dall\'archivio', () => capPickOpen()],
+    ...(has ? [['Togli la foto', () => { cap.photo = null; if (cap.photoUrl) URL.revokeObjectURL(cap.photoUrl); cap.photoUrl = null; cap.keepPhoto = null; capPaint(); }, 'danger']] : []),
+    ['Annulla', null, 'dim'],
+  ]);
+};
+// ---- scegliere la foto tra quelle dell'archivio (salvate per prime)
+const capPick = { filter: 'saved', io: null };
+async function capPickOpen() {
+  $('#cap-pick').hidden = false;
+  await capPickRender();
+}
+async function capPickRender() {
+  $('#cap-pick-saved').classList.toggle('on', capPick.filter === 'saved');
+  $('#cap-pick-all').classList.toggle('on', capPick.filter === 'all');
+  const grid = $('#cap-pick-grid');
+  grid.replaceChildren();
+  await arcInit().catch(() => {});
+  const pics = [];
+  await arcScan(r => { if (r.data && isImg(r) && (capPick.filter === 'all' || r.saved)) pics.push({ id: r.id, created_at: r.created_at, saved: r.saved, file_type: r.file_type, file_name: r.file_name }); });
+  pics.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (!pics.length) {
+    const p = document.createElement('p');
+    p.className = 'cap-pick-empty';
+    p.textContent = capPick.filter === 'saved' ? 'Nessuna foto salvata con la ★. Prova in "Tutte".' : 'Nessuna foto nell\'archivio di questo dispositivo.';
+    grid.append(p);
+    return;
+  }
+  capPick.io?.disconnect();
+  capPick.io = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    capPick.io.unobserve(e.target);
+    arcThumb({ id: e.target.dataset.id }).then(u => { if (u) e.target.querySelector('img').src = u; });
+  }), { root: grid, rootMargin: '400px 0px' });
+  for (const r of pics.slice(0, 600)) {
+    const b = document.createElement('button');
+    b.className = 'cap-pick-tile';
+    b.dataset.id = r.id;
+    b.innerHTML = '<img alt="">' + (r.saved ? '<i>★</i>' : '');
+    b.onclick = async () => {
+      const blob = await arcData(r.id);
+      if (!blob) return note('Foto non disponibile');
+      try {
+        cap.photo = await capShrink(new File([blob], r.file_name || 'foto.jpg', { type: blob.type }));
+        if (cap.photoUrl) URL.revokeObjectURL(cap.photoUrl);
+        cap.photoUrl = URL.createObjectURL(cap.photo);
+      } catch (e) { console.error(e); return note('Non riesco a leggere questa foto'); }
+      $('#cap-pick').hidden = true;
+      capPaint();
+    };
+    grid.append(b);
+    capPick.io.observe(b);
+  }
+}
+$('#cap-pick-x').onclick = () => { $('#cap-pick').hidden = true; };
+$('#cap-pick-saved').onclick = () => { capPick.filter = 'saved'; capPickRender(); };
+$('#cap-pick-all').onclick = () => { capPick.filter = 'all'; capPickRender(); };
+
+// ---- la pagina della time capsule: quella aperta adesso e quelle dell'anno
+async function capvOpen() {
+  $('#menu').hidden = true;
+  closeSheet?.();
+  input.blur();
+  if (state.disguised) return capOpen();   // su OFF si compila e basta, senza lasciare la schermata finta
+  show('s-capsule');
+  await capvRender();
+}
+async function capvRender() {
+  const box = $('#capv');
+  const open = cap.row && Date.parse(cap.row.closes_at) > Date.now();
+  const y = Number(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 4));
+  const { data: list } = await sb.from('capsules').select('id, opens_at, closes_at, prompt').eq('brain_id', state.brain.id)
+    .gte('opens_at', `${y}-01-01T00:00:00+01:00`).order('opens_at', { ascending: false });
+  const done = id => { try { return !!localStorage.getItem('hb-cap-done-' + id); } catch { return false; } };
+  const day = d => new Date(d).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Rome' });
+  const past = (list || []).filter(c => !open || c.id !== cap.row.id);
+  const wy = wrUnsealYear();
+  box.innerHTML = `
+    ${open ? `<div class="capv-now"><div class="capv-k">Aperta adesso · si sigilla tra ${capLeft()}</div><p class="capv-q"></p>
+      <button class="cap-go" id="capv-go">${cap.mine ? 'Modifica la tua risposta' : 'Compila la capsula'}</button></div>`
+      : `<div class="capv-now idle"><div class="capv-k">Nessuna capsula aperta</div><p>La prossima arriva a sorpresa, due volte al mese, a tutti e due insieme. Avrete 6 ore per compilarla.</p></div>`}
+    ${wy ? `<button class="capv-wr" id="capv-wr">Apri il Wrapped ${wy}</button>` : ''}
+    <div class="capv-k">Le capsule del ${y}</div>
+    ${past.length ? past.map(c => `<div class="capv-row"><div><b>${day(c.opens_at)}</b><span class="capv-pq" data-id="${c.id}"></span></div><em>${done(c.id) ? '✓ sigillata' : 'chiusa'}</em></div>`).join('')
+      : '<p class="capv-empty">Ancora nessuna. Si apriranno tutte insieme il 31 dicembre.</p>'}
+    <p class="capv-note">Tutto resta sigillato fino al 31 dicembre: nessuno legge niente, nemmeno le proprie risposte.</p>`;
+  if (open) box.querySelector('.capv-q').textContent = cap.row.prompt;
+  for (const c of past) { const el = box.querySelector(`.capv-pq[data-id="${c.id}"]`); if (el) el.textContent = c.prompt; }
+  box.querySelector('#capv-go')?.addEventListener('click', () => capOpen());
+  box.querySelector('#capv-wr')?.addEventListener('click', () => wrOpen());
+}
 $('#cap-file').onchange = async e => {
   const f = e.target.files?.[0];
   e.target.value = '';
