@@ -5413,13 +5413,39 @@ function wrUnsealYear() {
   if (d.getMonth() === 0) return d.getFullYear() - 1;
   return null;
 }
+// i numeri e i momenti salvati dell'anno, presi dall'archivio di questo dispositivo (non passano dal server)
+async function wrLocal(y) {
+  await arcInit().catch(() => {});
+  if (arc.running) await arc.running;
+  const from = `${y}-01-01`, to = `${y + 1}-01-01`;
+  const st = { n: 0, mine: 0, theirs: 0, photos: 0, voice: 0, links: 0, gifs: 0, months: Array(12).fill(0), days: new Map(), first: null, saved: [] };
+  await arcScan(r => {
+    const d = r.created_at || '';
+    if (d < from || d >= to) return;
+    const key = new Date(d).toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' });
+    if (key.slice(0, 4) !== String(y)) return;
+    st.n++; if (r.mine) st.mine++; else st.theirs++;
+    st.months[+key.slice(5, 7) - 1]++;
+    st.days.set(key, (st.days.get(key) || 0) + 1);
+    const ft = r.file_type || '';
+    if (r.file_name && ft.startsWith('image/')) st.photos++;
+    else if (r.file_name && ft.startsWith('audio/')) st.voice++;
+    if (r.gif_url) st.gifs++;
+    if (r.body && /https?:\/\//.test(r.body)) st.links++;
+    if (r.body && (!st.first || d < st.first.created_at)) st.first = { created_at: d, body: r.body, mine: r.mine };
+    if (r.saved) { const { data, ...x } = r; x.has = !!data; st.saved.push(x); }
+  });
+  st.saved.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return st;
+}
 async function wrCheck() {
   const y = wrUnsealYear();
   $('#b-wrapped').hidden = true;
   if (!y || !state.brain?.half_b) return;
   const { count } = await sb.from('capsule_entries').select('capsule_id', { count: 'exact', head: true }).eq('brain_id', state.brain.id)
     .gte('created_at', `${y}-01-01T00:00:00+01:00`).lt('created_at', `${y + 1}-01-01T00:00:00+01:00`);
-  if (!count) return;
+  const mine = count ? null : await wrLocal(y).catch(() => null);
+  if (!count && !mine?.saved.length && !(mine?.n > 50)) return;
   $('#b-wrapped').hidden = false;
   $('#b-wrapped').textContent = 'Wrapped ' + y;
   const k = 'hb-wrapped-' + y;
@@ -5437,9 +5463,10 @@ async function wrOpen(y = wrUnsealYear()) {
   box.hidden = false;
   $('#wr-slide').innerHTML = '<div class="wr-big">◷</div><p>Apro le capsule…</p>';
   const from = `${y}-01-01T00:00:00+01:00`, to = `${y + 1}-01-01T00:00:00+01:00`;
-  const [{ data: caps }, { data: ents }] = await Promise.all([
+  const [{ data: caps }, { data: ents }, loc] = await Promise.all([
     sb.from('capsules').select('*').eq('brain_id', state.brain.id).gte('opens_at', from).lt('opens_at', to).order('opens_at'),
     sb.from('capsule_entries').select('*').eq('brain_id', state.brain.id).gte('created_at', from).lt('created_at', to),
+    wrLocal(y).catch(e => { console.error(e); return null; }),
   ]);
   wr.urls.forEach(u => URL.revokeObjectURL(u)); wr.urls = [];
   const byCap = new Map();
@@ -5453,13 +5480,63 @@ async function wrOpen(y = wrUnsealYear()) {
   const slides = [];
   const both = Object.entries(mineM).concat(Object.entries(otherM));
   const tm = capMood(top(Object.fromEntries(both.reduce((m, [k, v]) => m.set(k, (m.get(k) || 0) + v), new Map()))));
-  slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Time capsule</div><div class="wr-big">Il vostro ${y}</div>
-    <p>${used.length} ${used.length === 1 ? 'capsula aperta' : 'capsule aperte'} · ${all.length} ${all.length === 1 ? 'risposta' : 'risposte'}</p><p class="wr-hint">tocca per andare avanti</p>` });
+  const plural = (n, a, b) => `${n.toLocaleString('it-IT')} ${n === 1 ? a : b}`;
+  const bits = [];
+  if (loc?.n) bits.push(plural(loc.n, 'messaggio', 'messaggi'));
+  if (loc?.saved.length) bits.push(plural(loc.saved.length, 'momento salvato', 'momenti salvati'));
+  if (used.length) bits.push(plural(used.length, 'capsula', 'capsule'));
+  slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Wrapped</div><div class="wr-big">Il vostro ${y}</div>
+    <p>${bits.join(' · ') || 'un anno appena iniziato'}</p><p class="wr-hint">tocca per andare avanti</p>` });
+  // ---- l'anno in numeri (dall'archivio di questo dispositivo)
+  if (loc?.n) {
+    const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+    const maxM = Math.max(...loc.months);
+    const topM = loc.months.indexOf(maxM);
+    const [topD, topN] = [...loc.days].sort((a, b) => b[1] - a[1])[0];
+    const dayTxt = new Date(topD + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+    const extra = [[loc.photos, 'foto', 'foto'], [loc.voice, 'vocale', 'vocali'], [loc.gifs, 'GIF', 'GIF'], [loc.links, 'link', 'link']].filter(x => x[0]).map(x => plural(x[0], x[1], x[2]));
+    slides.push({ html: `<div class="wr-kicker">Il ${y} in numeri</div><div class="wr-big">${loc.n.toLocaleString('it-IT')}</div>
+      <p>messaggi: ${loc.mine.toLocaleString('it-IT')} tuoi e ${loc.theirs.toLocaleString('it-IT')} dell'altra metà</p>
+      ${extra.length ? `<p>${extra.join(' · ')}</p>` : ''}
+      <div class="wr-months">${loc.months.map((v, i) => `<div><i style="height:${maxM ? Math.max(3, Math.round(v / maxM * 100)) : 3}%"${i === topM ? ' class="top"' : ''}></i><span>${'GFMAMGLASOND'[i]}</span></div>`).join('')}</div>
+      <p>Il mese più chiacchierato: <b>${MESI[topM]}</b></p>
+      <p>Il giorno più intenso: <b>${dayTxt}</b>, ${plural(topN, 'messaggio', 'messaggi')}</p>
+      <p class="wr-hint">contati dall'archivio di questo dispositivo</p>` });
+    if (loc.first) slides.push({ html: `<div class="wr-kicker">Il primo messaggio del ${y}</div><h2 class="wr-first"></h2>
+      <p>${new Date(loc.first.created_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', timeZone: 'Europe/Rome' })} · ${loc.first.mine ? 'l\'hai scritto tu' : 'l\'ha scritto l\'altra metà'}</p>`,
+      fill: el => { el.querySelector('.wr-first').textContent = '«' + loc.first.body.slice(0, 280) + (loc.first.body.length > 280 ? '…' : '') + '»'; } });
+  }
+  // ---- i momenti salvati: le foto una per slide, i testi a coppie
+  if (loc?.saved.length) {
+    const sv = loc.saved.slice(-40);
+    slides.push({ html: `<div class="wr-kicker">I momenti che hai salvato</div><div class="wr-big">★ ${loc.saved.length}</div>
+      <p>${loc.saved.length > 40 ? 'Gli ultimi 40, in ordine di data.' : 'In ordine di data.'}</p>` });
+    const isPic = r => (r.has && isImg(r)) || (!r.file_name && r.gif_url);
+    const groups = [];
+    for (const r of sv) {
+      const last = groups[groups.length - 1];
+      if (!isPic(r) && last && last.length === 1 && !isPic(last[0])) last.push(r);
+      else groups.push([r]);
+    }
+    for (const g of groups) {
+      slides.push({ html: `<div class="wr-kicker">★ ${new Date(g[0].created_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', timeZone: 'Europe/Rome' })}</div>
+        <div class="wr-pair">${g.map(r => `<div class="wr-card wr-saved" style="--mc:${r.mine ? 'var(--on)' : '#9aa0a6'}"><b>${r.mine ? 'Tu' : 'L\'altra metà'} · ${new Date(r.created_at).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' })}</b>
+          ${isPic(r) ? (r.file_name ? `<img class="wr-ph wr-loc" data-id="${r.id}" alt="">` : `<img class="wr-ph" src="${r.gif_url}" alt="">`) : ''}
+          <p class="wr-txt"></p></div>`).join('')}</div>`,
+        fill: el => {
+          el.querySelectorAll('.wr-saved .wr-txt').forEach((t, i) => {
+            const r = g[i];
+            t.textContent = r.body || (r.file_name && !isPic(r) ? '📎 ' + r.file_name : '');
+            if (!t.textContent) t.remove();
+          });
+        } });
+    }
+  }
   const bars = n => {
     const tot = Object.values(n).reduce((a, b) => a + b, 0) || 1;
     return CAP_MOODS.filter(m => n[m[0]]).map(m => `<div class="wr-bar"><i style="width:${Math.round(n[m[0]] / tot * 100)}%;background:${m[2]}"></i><span>${m[1]} · ${n[m[0]]}</span></div>`).join('') || '<p class="wr-hint">nessun mood scelto</p>';
   };
-  slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Il vostro umore</div>
+  if (all.length) slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Il vostro umore</div>
     <h3>Tu${top(mineM) ? ': soprattutto ' + capMood(top(mineM))[1].toLowerCase() : ''}</h3>${bars(mineM)}
     <h3>L'altra metà${top(otherM) ? ': soprattutto ' + capMood(top(otherM))[1].toLowerCase() : ''}</h3>${bars(otherM)}` });
   for (const c of used) {
@@ -5501,7 +5578,11 @@ async function wrShow() {
   $('#wr').style.setProperty('--wr', s.bg || '#e9675f');
   s.fill?.(el);
   $('#wr-dots').innerHTML = wr.slides.map((_, i) => `<i class="${i <= wr.i ? 'on' : ''}"></i>`).join('');
-  for (const img of el.querySelectorAll('img.wr-ph')) {
+  for (const img of el.querySelectorAll('img.wr-loc')) {
+    const u = await arcThumb({ id: img.dataset.id });
+    if (u && img.isConnected) img.src = u;
+  }
+  for (const img of el.querySelectorAll('img.wr-ph[data-path]')) {
     const { data } = await sb.storage.from('capsules').createSignedUrl(decodeURIComponent(img.dataset.path), 3600);
     if (data?.signedUrl && img.isConnected) img.src = data.signedUrl;
   }
