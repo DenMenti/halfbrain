@@ -2794,7 +2794,7 @@ $('#b-panic').onclick = () => {
    Ogni messaggio visto qui viene copiato in locale (IndexedDB), file compresi:
    quando sul server sparisce dopo le tre ore, qui resta. "Archivia" lo segna tra i salvati.
    Si apre tenendo premuto il logo in alto. L'altra metà non lo vede. */
-const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', tab: 'chat', urls: [], lp: false, sel: null };
+const arc = { db: null, ids: new Set(), saved: new Set(), queue: [], running: null, ready: null, filter: 'all', tab: 'chat', urls: [], lp: false, sel: null, gen: 0, full: new Map(), thumbs: new Map(), thumbWait: new Map(), thumbQ: Promise.resolve(), io: null, viewing: null };
 // foto, video e documenti non salvati restano sul telefono 90 giorni, poi si liberano da soli (il testo resta)
 const ARC_KEEP_MS = 90 * 864e5;
 const arcLeft = r => ARC_KEEP_MS - (Date.now() - Date.parse(r.created_at));
@@ -3024,6 +3024,12 @@ async function bkRun() {
           lr.saved = !!rr.saved; lr.saved_at = rr.saved_at;
           if (lr.saved) arc.saved.add(lr.id); else arc.saved.delete(lr.id);
           changed = true;
+        }
+        // salvato ma col media mancante su questo dispositivo (download fallito prima): si riprova
+        if (lr && lr.saved && !lr.has && rr.bk_media) {
+          const full = await arcReq('readonly', st => st.get(rr.id)).catch(() => null);
+          const d = full && !full.data ? await bkMedia(rr.id).catch(() => null) : null;
+          if (d) { full.data = d; full.expired = false; await arcReq('readwrite', st => st.put(full)); lr.has = true; changed = true; }
         }
       }
       all = [...local.values()];
@@ -3353,18 +3359,24 @@ async function openArchive() {
   await renderArchive();
 }
 async function renderArchive() {
-  arc.urls.forEach(u => URL.revokeObjectURL(u));
-  arc.urls = [];
-  await arcInit().catch(console.error);
-  if (arc.running) await arc.running;
-  let all = [];
-  try { all = await arcReq('readonly', st => st.getAll()) || []; } catch (e) { console.error(e); }
-  all.sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const kept = arc.filter === 'saved' ? all.filter(r => r.saved) : all;
+  const gen = ++arc.gen;
+  // filtro e scheda si accendono subito, prima di leggere l'archivio
   $('#arc-all').classList.toggle('on', arc.filter === 'all');
   $('#arc-saved').classList.toggle('on', arc.filter === 'saved');
   document.querySelectorAll('#arc-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === arc.tab));
-  const bytes = all.reduce((n, r) => n + (r.data?.byteLength || 0), 0);
+  await arcInit().catch(console.error);
+  if (arc.running) await arc.running;
+  // solo i dati dei messaggi: foto, video e audio si leggono quando compaiono sullo schermo
+  let all = [];
+  try { await arcScan(r => { const { data, ...x } = r; x.has = !!data; x.bytes = data?.byteLength || 0; all.push(x); }); } catch (e) { console.error(e); }
+  if (gen !== arc.gen) return;   // nel frattempo è partito un aggiornamento più recente
+  arcFreeFull();
+  arc.urls.forEach(u => URL.revokeObjectURL(u));
+  arc.urls = [];
+  arcLazyReset();
+  all.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const kept = arc.filter === 'saved' ? all.filter(r => r.saved) : all;
+  const bytes = all.reduce((n, r) => n + (r.bytes || 0), 0);
   $('#arc-count').textContent = all.length
     ? `${all.length} messaggi · ${arc.saved.size} salvati` + (bytes ? ` · ${fmtSize(bytes)}` : '') : '';
   const box = $('#arc-list');
@@ -3408,33 +3420,35 @@ function arcItem(r) {
     q.textContent = r.quote;
     el.append(q);
   }
-  const url = r.data ? URL.createObjectURL(new Blob([r.data], { type: r.file_type || 'application/octet-stream' })) : null;
-  if (url) arc.urls.push(url);
   if (r.gif_url && GIF_RE.test(r.gif_url)) {
     const img = document.createElement('img');
     img.className = 'shot'; img.alt = 'GIF'; img.src = r.gif_url;
     img.onclick = () => openViewer(r.gif_url, null);
     el.append(img);
   }
-  if (r.file_name && url && (r.file_type || '').startsWith('audio/')) {
+  if (r.file_name && r.has && (r.file_type || '').startsWith('audio/')) {
     const a = document.createElement('audio');
-    a.controls = true; a.preload = 'metadata'; a.src = url;
+    a.controls = true; a.preload = 'none';
     a.className = 'arc-audio';
+    arcLazy(a, r, 'full');
     el.append(a);
   } else if (r.file_name) {
-    if ((r.file_type || '').startsWith('image/') && url) {
+    if ((r.file_type || '').startsWith('image/') && r.has) {
       const img = document.createElement('img');
-      img.className = 'shot'; img.alt = r.file_name; img.src = url;
-      img.onclick = () => openViewer(url, () => arcOpenFile(url, r.file_name));
+      img.className = 'shot'; img.alt = r.file_name; img.decoding = 'async';
+      img.style.minHeight = '120px';
+      img.onload = () => { img.style.minHeight = ''; };
+      arcLazy(img, r, 'thumb');
+      img.onclick = () => arcView(r);
       el.append(img);
     } else {
       const b = document.createElement('button');
       b.className = 'file';
       b.innerHTML = '<span class="ic">◧</span><span><div class="nm"></div><div class="sz"></div></span>';
       b.querySelector('.nm').textContent = r.file_name;
-      b.querySelector('.sz').textContent = url ? fmtSize(r.file_size || r.data.byteLength)
+      b.querySelector('.sz').textContent = r.has ? fmtSize(r.file_size || r.bytes)
         : r.expired ? 'file scaduto (90 giorni)' : 'non scaricato';
-      b.onclick = () => url ? arcOpenFile(url, r.file_name) : note('File non disponibile');
+      b.onclick = () => r.has ? arcView(r) : note('File non disponibile');
       el.append(b);
     }
   }
@@ -3447,15 +3461,15 @@ function arcItem(r) {
   const meta = document.createElement('div');
   meta.className = 'meta';
   meta.textContent = (r.saved ? '★ ' : '') + (r.edited_at ? 'modificato · ' : '') + fmtTime(r.created_at)
-    + (r.data && !r.saved && daysLeft(r) <= 14 ? ` · il file scade tra ${daysLeft(r)} g` : '');
+    + (r.has && !r.saved && daysLeft(r) <= 14 ? ` · il file scade tra ${daysLeft(r)} g` : '');
   el.append(meta);
   return el;
 }
 /* ---------- archivio: Media / File / Link, come in Telegram ---------- */
 const isImg = r => (r.file_type || '').startsWith('image/');
 const isVideo = r => (r.file_type || '').startsWith('video/');
-const isMedia = r => (r.file_name && r.data && (isImg(r) || isVideo(r))) || (r.gif_url && GIF_RE.test(r.gif_url));
-const isDoc = r => r.file_name && !((isImg(r) || isVideo(r)) && r.data) && !(r.expired && (isImg(r) || isVideo(r)));
+const isMedia = r => (r.file_name && r.has && (isImg(r) || isVideo(r))) || (r.gif_url && GIF_RE.test(r.gif_url));
+const isDoc = r => r.file_name && !((isImg(r) || isVideo(r)) && r.has) && !(r.expired && (isImg(r) || isVideo(r)));
 function linksOf(text) {
   if (!text) return [];
   const out = [];
@@ -3467,11 +3481,94 @@ function linksOf(text) {
   }
   return [...new Set(out)];
 }
-function arcBlob(r) {
-  if (!r.data) return null;
-  const u = URL.createObjectURL(new Blob([r.data], { type: r.file_type || 'application/octet-stream' }));
-  arc.urls.push(u);
+/* Media dell'archivio: si leggono dal dispositivo solo quando compaiono sullo schermo.
+   Per le foto si usa una miniatura piccola (una foto da 12 MP aperta intera occupa ~48 MB:
+   tante insieme facevano chiudere l'app su iPhone); l'originale si apre solo toccandola. */
+const ARC_THUMB = 480, ARC_THUMBS_MAX = 300, ARC_FULL_MAX = 4;
+async function arcData(id) {
+  const rec = await arcReq('readonly', st => st.get(id)).catch(() => null);
+  return rec?.data ? new Blob([rec.data], { type: rec.file_type || 'application/octet-stream' }) : null;
+}
+// originali aperti: ne restano pochi, i più vecchi si liberano
+async function arcFull(r) {
+  const hit = arc.full.get(r.id);
+  if (hit) { arc.full.delete(r.id); arc.full.set(r.id, hit); return hit; }
+  const b = await arcData(r.id);
+  if (!b) return null;
+  const u = URL.createObjectURL(b);
+  arc.full.set(r.id, u);
+  while (arc.full.size > ARC_FULL_MAX) { const [k, v] = arc.full.entries().next().value; arc.full.delete(k); if (!arc.viewing?.includes(v)) URL.revokeObjectURL(v); }
   return u;
+}
+function arcFreeFull() {
+  for (const [k, v] of arc.full) if (!arc.viewing?.includes(v)) { URL.revokeObjectURL(v); arc.full.delete(k); }
+}
+// miniature: una alla volta, così non si aprono mai tante foto intere insieme
+function arcThumb(r) {
+  const hit = arc.thumbs.get(r.id);
+  if (hit) return Promise.resolve(hit);
+  if (arc.thumbWait.has(r.id)) return arc.thumbWait.get(r.id);
+  const p = (arc.thumbQ = arc.thumbQ.then(async () => {
+    const b = await arcData(r.id);
+    if (!b) return null;
+    let out = null;
+    try {
+      const src = URL.createObjectURL(b);
+      try {
+        const img = await loadImg(src);
+        const w = img.naturalWidth, h = img.naturalHeight;
+        const k = Math.min(1, ARC_THUMB / Math.max(w, h));
+        if (k >= 1 && b.size < 400e3) out = new Blob([b], { type: b.type });
+        else {
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          out = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.8));
+          c.width = c.height = 0;
+        }
+        img.src = '';
+      } finally { URL.revokeObjectURL(src); }
+    } catch (e) { console.error(e); }
+    if (!out) return null;
+    const u = URL.createObjectURL(out);
+    arc.thumbs.set(r.id, u);
+    while (arc.thumbs.size > ARC_THUMBS_MAX) { const [k, v] = arc.thumbs.entries().next().value; arc.thumbs.delete(k); URL.revokeObjectURL(v); }
+    return u;
+  }).catch(e => { console.error(e); return null; }).finally(() => arc.thumbWait.delete(r.id)));
+  arc.thumbWait.set(r.id, p);
+  return p;
+}
+function arcLazyReset() {
+  arc.io?.disconnect();
+  arc.io = 'IntersectionObserver' in window ? new IntersectionObserver(es => {
+    for (const e of es) {
+      if (!e.isIntersecting) continue;
+      arc.io.unobserve(e.target);
+      e.target.__arcLoad?.();
+    }
+  }, { root: $('#arc-list'), rootMargin: '700px 0px' }) : null;
+}
+// collega un elemento al suo media: si carica quando arriva vicino allo schermo
+function arcLazy(el, r, kind) {
+  el.__arcLoad = async () => {
+    const gen = arc.gen;
+    let u = null;
+    if (kind === 'thumb') u = await arcThumb(r);
+    else { const b = await arcData(r.id); if (b) { u = URL.createObjectURL(b); arc.urls.push(u); } }
+    if (gen !== arc.gen || !el.isConnected) return;
+    if (u) el.src = kind === 'video' ? u + '#t=0.1' : u;
+    else if (el.tagName === 'IMG') el.alt = 'Non disponibile';
+  };
+  if (arc.io) arc.io.observe(el); else el.__arcLoad();
+}
+// tocco su un media: apre l'originale
+async function arcView(r) {
+  const u = await arcFull(r);
+  if (!u) return note(r.expired ? 'Il file è scaduto dopo 90 giorni' : 'File non disponibile');
+  arc.viewing = [u];
+  if (isImg(r)) openViewer(u, () => arcOpenFile(u, r.file_name), false, { onClose: () => { arc.viewing = null; } });
+  else if (isVideo(r) || (r.file_type || '').startsWith('audio/')) openViewer(u, () => arcOpenFile(u, r.file_name), true, { onClose: () => { arc.viewing = null; } });
+  else { arc.viewing = null; arcOpenFile(u, r.file_name); }
 }
 function arcMonth(box, r, state) {
   const m = new Date(r.created_at).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
@@ -3484,7 +3581,7 @@ function arcMonth(box, r, state) {
 }
 function arcBadge(r) {
   if (r.saved) return '★';
-  if (r.data && daysLeft(r) <= 14) return daysLeft(r) + ' g';
+  if (r.has && daysLeft(r) <= 14) return daysLeft(r) + ' g';
   return '';
 }
 function arcRenderTab(box, list) {
@@ -3510,11 +3607,10 @@ function arcTile(r) {
   el.dataset.jump = r.id;
   el.dataset.when = r.created_at;
   const gif = !r.file_name && r.gif_url;
-  const url = gif ? r.gif_url : arcBlob(r);
   if (isVideo(r)) {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'metadata';
-    v.src = url + '#t=0.1';
+    arcLazy(v, r, 'video');
     v.onloadedmetadata = () => {
       if (v.videoWidth) el.style.setProperty('--ar', (v.videoHeight / v.videoWidth * 100).toFixed(2) + '%');
       if (!isFinite(v.duration)) return;
@@ -3527,17 +3623,18 @@ function arcTile(r) {
     el.append(v);
   } else {
     const img = document.createElement('img');
-    img.alt = ''; img.loading = 'lazy'; img.src = url;
+    img.alt = ''; img.decoding = 'async';
+    if (gif) { img.loading = 'lazy'; img.src = r.gif_url; } else arcLazy(img, r, 'thumb');
     img.onload = () => { if (img.naturalWidth) el.style.setProperty('--ar', (img.naturalHeight / img.naturalWidth * 100).toFixed(2) + '%'); };
     el.append(img);
   }
   if (gif) { const t = document.createElement('i'); t.className = 'gif'; t.textContent = 'GIF'; el.append(t); }
   if (r.saved) { const t = document.createElement('i'); t.className = 'fav'; t.textContent = '★'; el.append(t); }
-  else if (r.data && daysLeft(r) <= 14) { const t = document.createElement('i'); t.className = 'left'; t.textContent = daysLeft(r) + ' g'; el.append(t); }
+  else if (r.has && daysLeft(r) <= 14) { const t = document.createElement('i'); t.className = 'left'; t.textContent = daysLeft(r) + ' g'; el.append(t); }
   el.onclick = () => {
     if (arc.lp) return (arc.lp = false);
-    if (gif) openViewer(url, null);
-    else openViewer(url, () => arcOpenFile(url, r.file_name), isVideo(r));
+    if (gif) openViewer(r.gif_url, null);
+    else arcView(r);
   };
   return el;
 }
@@ -3550,22 +3647,19 @@ function fileIcon(r) {
 }
 function arcDocRow(r) {
   const el = document.createElement('button');
-  el.className = 'arow' + (r.data ? '' : ' gone');
+  el.className = 'arow' + (r.has ? '' : ' gone');
   el.dataset.jump = r.id;
   el.innerHTML = '<span class="aic"></span><span class="atx"><b></b><small></small></span><em></em>';
   el.querySelector('.aic').textContent = fileIcon(r);
   el.querySelector('b').textContent = r.file_name;
   const when = new Date(r.created_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
-  el.querySelector('small').textContent = r.data ? `${fmtSize(r.file_size || r.data.byteLength)} · ${when}`
+  el.querySelector('small').textContent = r.has ? `${fmtSize(r.file_size || r.bytes)} · ${when}`
     : `${r.expired ? 'scaduto' : 'non scaricato'} · ${when}`;
   el.querySelector('em').textContent = arcBadge(r);
   el.onclick = () => {
     if (arc.lp) return (arc.lp = false);
-    const url = arcBlob(r);
-    if (!url) return note(r.expired ? 'Il file è scaduto dopo 90 giorni' : 'File non disponibile');
-    if (isImg(r)) openViewer(url, () => arcOpenFile(url, r.file_name));
-    else if (isVideo(r) || (r.file_type || '').startsWith('audio/')) openViewer(url, () => arcOpenFile(url, r.file_name), true);
-    else arcOpenFile(url, r.file_name);
+    if (!r.has) return note(r.expired ? 'Il file è scaduto dopo 90 giorni' : 'File non disponibile');
+    arcView(r);
   };
   return el;
 }
