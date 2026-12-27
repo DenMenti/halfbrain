@@ -90,7 +90,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </main>
   <footer class="arc-foot">
     <span id="arc-count"></span><button id="b-arc-bk">Backup</button><button id="b-arc-sel">Seleziona</button>
-    <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Seleziona tutti</button><button id="b-sel-star" disabled>★</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
+    <span class="arc-selbar"><button id="b-sel-cancel">Annulla</button><button id="b-sel-all">Tutti</button><button id="b-sel-star" disabled>★</button><button id="b-sel-dl" disabled aria-label="Salva sul dispositivo">⬇︎</button><button id="b-sel-del" class="danger" disabled>Elimina</button></span>
   </footer>
 </section>
 
@@ -3811,6 +3811,40 @@ $('#arc-all').onclick = () => { arc.filter = 'all'; renderArchive(); };
 document.querySelectorAll('#arc-tabs button').forEach(b => { b.onclick = () => { arc.tab = b.dataset.t; renderArchive(); }; });
 $('#arc-saved').onclick = () => { arc.filter = 'saved'; renderArchive(); };
 $('#b-arc-back').onclick = () => openChat();
+/* ---------- archivio: salvare i media sul dispositivo ----------
+   Su iPhone/Android si apre il foglio di condivisione (da lì "Salva immagini" o "Salva su File");
+   sul computer i file si scaricano uno dopo l'altro. */
+async function arcExport(ids) {
+  const files = [];
+  let bytes = 0, skipped = 0;
+  for (const id of ids) {
+    const rec = await arcReq('readonly', st => st.get(id)).catch(() => null);
+    if (!rec?.data || !rec.file_name) { skipped++; continue; }
+    if (files.length >= 40 || bytes + rec.data.byteLength > 400e6) { skipped++; continue; }
+    files.push(new File([rec.data], rec.file_name, { type: rec.file_type || 'application/octet-stream' }));
+    bytes += rec.data.byteLength;
+  }
+  if (!files.length) return note('Tra i selezionati non ci sono foto o file da salvare');
+  const extra = skipped ? ` (${skipped} senza file o oltre il limite di 40)` : '';
+  const share = navigator.canShare?.({ files }) ? () => navigator.share({ files }).catch(e => { if (e?.name !== 'AbortError') note('Condivisione non riuscita'); }) : null;
+  const download = async () => {
+    for (const f of files) {
+      const u = URL.createObjectURL(f);
+      arcOpenFile(u, f.name);
+      setTimeout(() => URL.revokeObjectURL(u), 8000);
+      await new Promise(r => setTimeout(r, 350));
+    }
+    note(files.length === 1 ? 'File scaricato' : `${files.length} file scaricati`);
+  };
+  // il foglio di condivisione va aperto con un tocco: i file sono pronti, si sceglie da qui
+  pickMenu(`${files.length === 1 ? '1 file pronto' : files.length + ' file pronti'}${extra}`, [
+    ...(share ? [['Salva sul telefono / condividi', share]] : []),
+    ['Scarica', download],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+$('#b-sel-dl').onclick = () => { if (arc.sel?.size) arcExport([...arc.sel]); };
+
 /* ---------- archivio: selezione multipla ed eliminazione ---------- */
 const selKey = el => el.dataset.jump || el.dataset.id;
 function arcSelPaint() {
@@ -3823,8 +3857,9 @@ function arcSelPaint() {
   $('#b-sel-star').disabled = !n;
   $('#b-sel-star').textContent = n && [...arc.sel].every(id => arc.saved.has(id)) ? '☆ Togli' : '★ Salva';
   $('#b-sel-del').textContent = n ? `Elimina (${n})` : 'Elimina';
+  $('#b-sel-dl').disabled = !n;
   const all = $$sel().length && [...new Set($$sel().map(selKey))].every(id => arc.sel.has(id));
-  $('#b-sel-all').textContent = all ? 'Deseleziona tutti' : 'Seleziona tutti';
+  $('#b-sel-all').textContent = all ? 'Nessuno' : 'Tutti';
 }
 const $$sel = () => [...document.querySelectorAll('#arc-list [data-jump], #arc-list .msg[data-id]')];
 function arcSelMode(on) {
@@ -3928,6 +3963,7 @@ $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive
           renderArchive();
         }],
         ...(rec.body ? [['Copia il testo', () => navigator.clipboard?.writeText(rec.body).then(() => note('Copiato'), () => note('Copia non riuscita'))]] : []),
+        ...(rec.data && rec.file_name ? [['Salva sul dispositivo', () => setTimeout(() => arcExport([id]), 50)]] : []),
         ['Elimina dall\'archivio', async () => {
           if (!confirm('Eliminare questo messaggio dall\'archivio?')) return;
           await arcReq('readwrite', st => st.delete(id)).catch(console.error);
