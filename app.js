@@ -1717,6 +1717,8 @@ lockLabel();
 
 /* ---------- scelta rapida (istantanea, nuova storia) ---------- */
 function pickMenu(title, items) {
+  // sta sopra a tutto (capsula, archivio, schermata finta), non solo sopra la chat
+  if ($('#pick').parentElement !== document.body) document.body.append($('#pick'));
   $('#pick-title').textContent = title;
   $('#pick-actions').replaceChildren(...items.map(([label, fn, cls]) => {
     const b = document.createElement('button');
