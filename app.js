@@ -57,6 +57,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="fk-ver" id="fk-ver">v2.14.3 · build 8842</div>
   </div>
   <div class="fk-status"><i id="fk-dot"></i><div><b id="fk-state">Connessione al coordinatore…</b><span id="fk-sub">agent-01</span></div></div>
+  <div class="fk-call fk-cap" id="fk-cap" hidden><i></i><span><b>coordinator</b> · conferma backup programmato richiesta</span><em></em></div>
   <div class="fk-call" id="fk-call" hidden><i></i><span><b>sync-02</b> · richiesta di connessione in entrata</span><em>tieni premuto per accettare</em></div>
   <div class="fk-prog" id="fk-prog" hidden><div class="fk-bar"><i id="fk-bar"></i></div><span id="fk-pct"></span></div>
   <div class="fk-last" id="fk-last"></div>
@@ -215,6 +216,26 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
 </div>
 
+<div class="cap" id="cap" hidden>
+  <div class="cap-box">
+    <div class="cap-head"><b>◷ Time capsule</b><span id="cap-left"></span></div>
+    <p class="cap-q" id="cap-q"></p>
+    <textarea id="cap-text" rows="5" maxlength="2000" placeholder="Scrivi qui. Nessuno lo leggerà prima del 31 dicembre, nemmeno tu."></textarea>
+    <div class="cap-label">Come ti senti</div>
+    <div class="cap-moods" id="cap-moods"><button data-m="felice" style="--mc:#f2c94c"><i></i>Felice</button><button data-m="innamorato" style="--mc:#e9675f"><i></i>Innamorato/a</button><button data-m="sereno" style="--mc:#6fcf97"><i></i>Sereno/a</button><button data-m="stanco" style="--mc:#9aa0a6"><i></i>Stanco/a</button><button data-m="nostalgico" style="--mc:#bb86fc"><i></i>Nostalgico/a</button><button data-m="ansia" style="--mc:#f2994a"><i></i>In ansia</button><button data-m="triste" style="--mc:#56ccf2"><i></i>Triste</button><button data-m="arrabbiato" style="--mc:#eb5757"><i></i>Arrabbiato/a</button></div>
+    <button class="cap-add" id="cap-music"><img alt="" hidden><span></span></button>
+    <button class="cap-add" id="cap-photo"><img alt="" hidden><span></span></button>
+    <input type="file" id="cap-file" accept="image/*" hidden>
+    <div class="cap-btns"><button id="cap-later">Più tardi</button><button class="cap-go" id="cap-save">Sigilla</button></div>
+  </div>
+</div>
+
+<div class="wr" id="wr" hidden>
+  <div class="wr-dots" id="wr-dots"></div>
+  <button class="wr-x" id="wr-x" aria-label="Chiudi">✕</button>
+  <div class="wr-slide" id="wr-slide"></div>
+</div>
+
 <section class="screen" id="s-chat">
   <header>
     <div class="left">
@@ -234,11 +255,14 @@ document.body.insertAdjacentHTML('afterbegin', `
       <span><i class="dot" id="other-dot"></i><span id="other-online">offline</span></span>
     </div>
   </header>
+  <button class="cap-pill" id="cap-pill" hidden></button>
   <div class="nudge-pop" id="nudge-pop" hidden><div class="np-dots"><i></i><i></i></div><b>Ti sto pensando</b><span id="np-who"></span></div>
   <div class="menu" id="menu" hidden>
     <button id="b-nudge">Ti penso</button>
     <button id="b-call">Chiama</button>
     <button id="b-vcall">Videochiama</button>
+    <button id="b-cap" hidden>Time capsule</button>
+    <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
@@ -700,6 +724,7 @@ async function startChat() {
   arcInit().catch(console.error);
   bkSoon(4000);
   callCheck().catch(console.error);
+  capCheck(true).catch(console.error);
 }
 setInterval(() => { if (document.visibilityState === 'visible') bkSoon(0); }, 5 * 60e3);
 
@@ -2371,6 +2396,7 @@ function openChat() {
   stopFake();
   if (!$('#s-chat').classList.contains('active')) pickNames();
   state.disguised = false;
+  setTimeout(capPaintBadges, 0);
   state.unlocked = true;
   show('s-chat');
   if (lock.fromFake && lockId()) showLock();
@@ -2753,6 +2779,7 @@ function showFake() {
   liveIcon();
   updateBadge();
   if (state.brain) startFake().catch(console.error);
+  capPaintBadges();
 }
 
 // per entrare: tieni premuto circa un secondo sul numero di versione
@@ -5247,6 +5274,306 @@ $('#call-flip').onclick = async () => {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') setTimeout(() => callCheck().catch(console.error), 1500);
+});
+
+/* ---------- Time capsule e Wrapped ----------
+   Due volte al mese il server apre una capsula (stesso momento per tutti e due): 6 ore per
+   scrivere, scegliere un mood, un brano, una foto. Resta sigillata fino al 31 dicembre. */
+const CAP_MOODS = [
+  ['felice', 'Felice', '#f2c94c'], ['innamorato', 'Innamorato/a', '#e9675f'], ['sereno', 'Sereno/a', '#6fcf97'],
+  ['stanco', 'Stanco/a', '#9aa0a6'], ['nostalgico', 'Nostalgico/a', '#bb86fc'], ['ansia', 'In ansia', '#f2994a'],
+  ['triste', 'Triste', '#56ccf2'], ['arrabbiato', 'Arrabbiato/a', '#eb5757'],
+];
+const capMood = k => CAP_MOODS.find(m => m[0] === k);
+const cap = { row: null, mine: null, mood: null, music: null, photo: null, photoUrl: null, tick: null, lastCheck: 0 };
+
+function capLeft() {
+  const ms = Date.parse(cap.row?.closes_at || 0) - Date.now();
+  if (ms <= 0) return 'chiusa';
+  const h = Math.floor(ms / 3600e3), m = Math.floor((ms % 3600e3) / 60e3);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function capPaintBadges() {
+  const open = !!cap.row && Date.parse(cap.row.closes_at) > Date.now();
+  const pill = $('#cap-pill');
+  pill.hidden = !open || state.disguised;
+  if (open) pill.textContent = cap.mine ? `◷ Capsula sigillata · modificabile ancora ${capLeft()}` : `◷ Time capsule · ancora ${capLeft()}`;
+  $('#b-cap').hidden = !open;
+  const fk = $('#fk-cap');
+  fk.hidden = !open || !state.disguised || !!cap.mine;
+  if (open) fk.querySelector('em').textContent = `scade tra ${capLeft()} · tieni premuto per aprire`;
+}
+async function capCheck(force) {
+  if (!state.brain?.half_b) return;
+  if (!force && Date.now() - cap.lastCheck < 30000) return capPaintBadges();
+  cap.lastCheck = Date.now();
+  const now = new Date().toISOString();
+  const { data, error } = await sb.from('capsules').select('*').eq('brain_id', state.brain.id)
+    .lte('opens_at', now).gt('closes_at', now).order('opens_at', { ascending: false }).limit(1);
+  if (error) return console.error(error);
+  cap.row = data?.[0] || null;
+  cap.mine = null;
+  if (cap.row) {
+    const { data: e } = await sb.from('capsule_entries').select('*').eq('capsule_id', cap.row.id).eq('side', state.side).maybeSingle();
+    cap.mine = e || null;
+  }
+  clearInterval(cap.tick);
+  if (cap.row) cap.tick = setInterval(capPaintBadges, 30000);
+  capPaintBadges();
+  // appena arriva, si apre da sola una volta (su ON)
+  if (cap.row && !cap.mine && !state.disguised) {
+    const k = 'hb-cap-seen-' + cap.row.id;
+    let seen = false;
+    try { seen = !!localStorage.getItem(k); localStorage.setItem(k, '1'); } catch { /* niente */ }
+    if (!seen) capOpen();
+  }
+  wrCheck().catch(console.error);
+}
+
+function capOpen() {
+  if (!cap.row || Date.parse(cap.row.closes_at) <= Date.now()) return note('La capsula è chiusa');
+  $('#menu').hidden = true;
+  const e = cap.mine;
+  $('#cap-q').textContent = cap.row.prompt;
+  $('#cap-left').textContent = 'Si sigilla tra ' + capLeft();
+  $('#cap-text').value = e?.body || '';
+  cap.mood = e?.mood || null;
+  cap.music = e?.music ? { ref: e.music, title: e.music_title, art: e.music_art } : null;
+  cap.photo = null;
+  if (cap.photoUrl) URL.revokeObjectURL(cap.photoUrl);
+  cap.photoUrl = null;
+  cap.keepPhoto = e?.photo_path || null;
+  capPaint();
+  $('#cap').hidden = false;
+}
+function capPaint() {
+  document.querySelectorAll('#cap-moods button').forEach(b => b.classList.toggle('on', b.dataset.m === cap.mood));
+  const mu = $('#cap-music');
+  mu.classList.toggle('on', !!cap.music);
+  mu.querySelector('span').textContent = cap.music ? cap.music.title : 'Aggiungi un brano da Spotify';
+  const img = mu.querySelector('img');
+  img.hidden = !cap.music?.art; if (cap.music?.art) img.src = cap.music.art;
+  const ph = $('#cap-photo');
+  const has = !!cap.photoUrl || !!cap.keepPhoto;
+  ph.classList.toggle('on', has);
+  ph.querySelector('span').textContent = cap.photoUrl ? 'Foto pronta · tocca per cambiarla' : cap.keepPhoto ? 'Foto già sigillata · tocca per cambiarla' : 'Aggiungi una foto o un selfie';
+  const pi = ph.querySelector('img');
+  pi.hidden = !cap.photoUrl; if (cap.photoUrl) pi.src = cap.photoUrl;
+  $('#cap-save').textContent = cap.mine ? 'Aggiorna la capsula' : 'Sigilla';
+}
+function capClose() { $('#cap').hidden = true; capPaintBadges(); }
+
+async function capShrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(url);
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await canvasFile(c, 'capsula.jpg');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function capSave() {
+  const body = $('#cap-text').value.trim();
+  if (!body) { $('#cap-text').focus(); return note('Scrivi qualcosa: è l\'unica cosa obbligatoria'); }
+  const btn = $('#cap-save');
+  btn.disabled = true; btn.textContent = 'Sigillo…';
+  try {
+    await ensureAuth();
+    let path = cap.keepPhoto;
+    if (cap.photo) {
+      path = `${state.brain.id}/${cap.row.id}/${state.side}-${Date.now().toString(36)}.jpg`;
+      const { error } = await sb.storage.from('capsules').upload(path, cap.photo, { contentType: 'image/jpeg', upsert: false });
+      if (error) throw error;
+    }
+    const { data, error } = await sb.rpc('capsule_save', {
+      p_capsule: cap.row.id, p_body: body, p_mood: cap.mood, p_music: cap.music?.ref || null,
+      p_music_title: cap.music?.title || null, p_music_art: cap.music?.art || null, p_photo: path || null,
+    });
+    if (error) throw error;
+    cap.mine = Array.isArray(data) ? data[0] : data;
+    capClose();
+    note('Sigillata fino al 31 dicembre ◷');
+    if (state.disguised) fkLine(Date.now(), 'coordinator: backup programmato confermato');
+  } catch (e) {
+    console.error(e);
+    note('Non sono riuscito a sigillarla: ' + errIt(e));
+  } finally {
+    btn.disabled = false; capPaint();
+  }
+}
+
+// ---------- Wrapped: dal 31 dicembre, tutte le capsule dell'anno ----------
+const wr = { year: null, slides: [], i: 0, urls: [] };
+function wrUnsealYear() {
+  // fino al 31 gennaio si vede ancora il Wrapped dell'anno appena finito
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Rome' }));
+  if (d.getMonth() === 11 && d.getDate() === 31) return d.getFullYear();
+  if (d.getMonth() === 0) return d.getFullYear() - 1;
+  return null;
+}
+async function wrCheck() {
+  const y = wrUnsealYear();
+  $('#b-wrapped').hidden = true;
+  if (!y || !state.brain?.half_b) return;
+  const { count } = await sb.from('capsule_entries').select('capsule_id', { count: 'exact', head: true }).eq('brain_id', state.brain.id)
+    .gte('created_at', `${y}-01-01T00:00:00+01:00`).lt('created_at', `${y + 1}-01-01T00:00:00+01:00`);
+  if (!count) return;
+  $('#b-wrapped').hidden = false;
+  $('#b-wrapped').textContent = 'Wrapped ' + y;
+  const k = 'hb-wrapped-' + y;
+  let seen = false;
+  try { seen = !!localStorage.getItem(k); } catch { /* niente */ }
+  if (!seen && !state.disguised) {
+    try { localStorage.setItem(k, '1'); } catch { /* niente */ }
+    wrOpen(y);
+  }
+}
+async function wrOpen(y = wrUnsealYear()) {
+  if (!y) return;
+  $('#menu').hidden = true;
+  const box = $('#wr');
+  box.hidden = false;
+  $('#wr-slide').innerHTML = '<div class="wr-big">◷</div><p>Apro le capsule…</p>';
+  const from = `${y}-01-01T00:00:00+01:00`, to = `${y + 1}-01-01T00:00:00+01:00`;
+  const [{ data: caps }, { data: ents }] = await Promise.all([
+    sb.from('capsules').select('*').eq('brain_id', state.brain.id).gte('opens_at', from).lt('opens_at', to).order('opens_at'),
+    sb.from('capsule_entries').select('*').eq('brain_id', state.brain.id).gte('created_at', from).lt('created_at', to),
+  ]);
+  wr.urls.forEach(u => URL.revokeObjectURL(u)); wr.urls = [];
+  const byCap = new Map();
+  for (const e of ents || []) { if (!byCap.has(e.capsule_id)) byCap.set(e.capsule_id, {}); byCap.get(e.capsule_id)[e.side] = e; }
+  const used = (caps || []).filter(c => byCap.has(c.id));
+  const me = state.side, other = me === 'a' ? 'b' : 'a';
+  const all = ents || [];
+  const count = s => { const n = {}; all.filter(e => e.side === s && e.mood).forEach(e => { n[e.mood] = (n[e.mood] || 0) + 1; }); return n; };
+  const top = n => Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  const mineM = count(me), otherM = count(other);
+  const slides = [];
+  const both = Object.entries(mineM).concat(Object.entries(otherM));
+  const tm = capMood(top(Object.fromEntries(both.reduce((m, [k, v]) => m.set(k, (m.get(k) || 0) + v), new Map()))));
+  slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Time capsule</div><div class="wr-big">Il vostro ${y}</div>
+    <p>${used.length} ${used.length === 1 ? 'capsula aperta' : 'capsule aperte'} · ${all.length} ${all.length === 1 ? 'risposta' : 'risposte'}</p><p class="wr-hint">tocca per andare avanti</p>` });
+  const bars = n => {
+    const tot = Object.values(n).reduce((a, b) => a + b, 0) || 1;
+    return CAP_MOODS.filter(m => n[m[0]]).map(m => `<div class="wr-bar"><i style="width:${Math.round(n[m[0]] / tot * 100)}%;background:${m[2]}"></i><span>${m[1]} · ${n[m[0]]}</span></div>`).join('') || '<p class="wr-hint">nessun mood scelto</p>';
+  };
+  slides.push({ bg: tm?.[2], html: `<div class="wr-kicker">Il vostro umore</div>
+    <h3>Tu${top(mineM) ? ': soprattutto ' + capMood(top(mineM))[1].toLowerCase() : ''}</h3>${bars(mineM)}
+    <h3>L'altra metà${top(otherM) ? ': soprattutto ' + capMood(top(otherM))[1].toLowerCase() : ''}</h3>${bars(otherM)}` });
+  for (const c of used) {
+    const pair = byCap.get(c.id);
+    const day = new Date(c.opens_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', timeZone: 'Europe/Rome' });
+    const card = (e, who) => {
+      if (!e) return `<div class="wr-card empty"><b>${who}</b><p>non ha risposto</p></div>`;
+      const m = capMood(e.mood);
+      return `<div class="wr-card" style="--mc:${m?.[2] || '#888'}"><b>${who}${m ? ` · <span class="wr-mood">${m[1]}</span>` : ''}</b>
+        ${e.photo_path ? `<img class="wr-ph" data-path="${encodeURIComponent(e.photo_path)}" alt="">` : ''}
+        <p class="wr-txt"></p>
+        ${e.music ? `<a class="wr-song" href="https://open.spotify.com/${e.music}" target="_blank" rel="noopener">${e.music_art ? `<img src="${e.music_art}" alt="">` : ''}<span></span></a>` : ''}</div>`;
+    };
+    slides.push({ bg: capMood(pair[me]?.mood || pair[other]?.mood)?.[2], html: `<div class="wr-kicker">${day}</div><h2 class="wr-q"></h2>
+      <div class="wr-pair">${card(pair[me], 'Tu')}${card(pair[other], 'L\'altra metà')}</div>`,
+      fill: el => {
+        el.querySelector('.wr-q').textContent = c.prompt;
+        const cards = el.querySelectorAll('.wr-card');
+        [pair[me], pair[other]].forEach((e, i) => {
+          if (!e || !cards[i]) return;
+          const t = cards[i].querySelector('.wr-txt'); if (t) t.textContent = e.body;
+          const s = cards[i].querySelector('.wr-song span'); if (s) s.textContent = e.music_title || 'Brano su Spotify';
+        });
+      } });
+  }
+  const songs = all.filter(e => e.music);
+  if (songs.length) slides.push({ html: `<div class="wr-kicker">La colonna sonora</div><h2>${songs.length} ${songs.length === 1 ? 'brano' : 'brani'}</h2>
+    <div class="wr-songs">${songs.map(e => `<a class="wr-song" href="https://open.spotify.com/${e.music}" target="_blank" rel="noopener">${e.music_art ? `<img src="${e.music_art}" alt="">` : ''}<span data-t="${encodeURIComponent(e.music_title || 'Brano su Spotify')}"></span><small>${e.side === me ? 'tu' : 'l\'altra metà'}</small></a>`).join('')}</div>`,
+    fill: el => el.querySelectorAll('.wr-songs span').forEach(s => { s.textContent = decodeURIComponent(s.dataset.t); }) });
+  slides.push({ bg: tm?.[2], html: `<div class="wr-big">◷</div><p>Ci rivediamo al prossimo 31 dicembre.</p><p class="wr-hint">tocca per chiudere</p>` });
+  wr.year = y; wr.slides = slides; wr.i = 0;
+  wrShow();
+}
+async function wrShow() {
+  const s = wr.slides[wr.i];
+  if (!s) return wrClose();
+  const el = $('#wr-slide');
+  el.innerHTML = s.html;
+  $('#wr').style.setProperty('--wr', s.bg || '#e9675f');
+  s.fill?.(el);
+  $('#wr-dots').innerHTML = wr.slides.map((_, i) => `<i class="${i <= wr.i ? 'on' : ''}"></i>`).join('');
+  for (const img of el.querySelectorAll('img.wr-ph')) {
+    const { data } = await sb.storage.from('capsules').createSignedUrl(decodeURIComponent(img.dataset.path), 3600);
+    if (data?.signedUrl && img.isConnected) img.src = data.signedUrl;
+  }
+}
+function wrClose() { $('#wr').hidden = true; $('#wr-slide').innerHTML = ''; }
+
+// ---- comandi
+$('#cap-pill').onclick = () => capOpen();
+$('#b-cap').onclick = e => { e.stopPropagation(); capOpen(); };
+$('#b-wrapped').onclick = e => { e.stopPropagation(); wrOpen(); };
+$('#cap-later').onclick = () => capClose();
+$('#cap-save').onclick = () => capSave();
+$('#cap-moods').onclick = e => {
+  const b = e.target.closest('button[data-m]');
+  if (!b) return;
+  cap.mood = cap.mood === b.dataset.m ? null : b.dataset.m;
+  capPaint();
+};
+$('#cap-music').onclick = async () => {
+  if (cap.music) return pickMenu('Brano · ' + cap.music.title, [['Togli il brano', () => { cap.music = null; capPaint(); }, 'danger'], ['Annulla', null, 'dim']]);
+  const raw = (prompt('Incolla il link di Spotify\n(nell\'app: Condividi → Copia link)') || '').trim();
+  if (!raw) return;
+  const link = (raw.match(/https?:\/\/\S+/) || [raw])[0];
+  let ref = spParse(link);
+  const info = /spotify/i.test(link) ? await spInfo(ref ? spUrl(ref) : link) : null;
+  if (!ref && info?.iframe_url) ref = spParse(info.iframe_url);
+  if (!ref) return note('Non è un link di Spotify che riesco a leggere');
+  const art = /^https:\/\/[a-z0-9.-]+\.(spotifycdn\.com|scdn\.co)\//.test(info?.thumbnail_url || '') ? info.thumbnail_url : null;
+  cap.music = { ref, title: (info?.title || 'Brano su Spotify').slice(0, 300), art };
+  capPaint();
+};
+$('#cap-photo').onclick = () => $('#cap-file').click();
+$('#cap-file').onchange = async e => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    cap.photo = await capShrink(f);
+    if (cap.photoUrl) URL.revokeObjectURL(cap.photoUrl);
+    cap.photoUrl = URL.createObjectURL(cap.photo);
+  } catch (err) { console.error(err); note('Non riesco a leggere questa foto'); }
+  capPaint();
+};
+$('#wr').onclick = e => {
+  if (e.target.closest('a, #wr-x')) return;
+  const left = e.clientX < window.innerWidth * 0.3;
+  wr.i = Math.max(0, wr.i + (left ? -1 : 1));
+  if (wr.i >= wr.slides.length) return wrClose();
+  wrShow();
+};
+$('#wr-x').onclick = e => { e.stopPropagation(); wrClose(); };
+// dalla schermata finta: tenendo premuta la riga si apre la capsula (con Face ID se attivo)
+{
+  const row = $('#fk-cap');
+  let t = null, armed = false;
+  const reset = () => { clearTimeout(t); t = null; row.classList.remove('hold'); };
+  row.addEventListener('pointerdown', () => { armed = false; row.classList.add('hold'); t = setTimeout(() => { armed = true; navigator.vibrate?.(20); }, 900); });
+  row.addEventListener('pointerup', async () => {
+    reset();
+    if (!armed) return;
+    armed = false;
+    if (lockId()) {
+      try { if (!(await faceCheck())) return; }
+      catch (err) { console.error(err); fkLine(Date.now(), 'coordinator: autenticazione non riuscita'); return; }
+    }
+    capOpen();
+  });
+  ['pointercancel', 'pointerleave'].forEach(ev => row.addEventListener(ev, () => { reset(); armed = false; }));
+  row.addEventListener('contextmenu', e => e.preventDefault());
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') setTimeout(() => capCheck().catch(console.error), 2000);
 });
 
 boot();
