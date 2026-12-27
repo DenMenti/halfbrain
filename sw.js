@@ -23,11 +23,13 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { /* testo semplice */ }
-  const jobs = [self.registration.showNotification(d.title || 'halfbrain', {
+  const jobs = [self.registration.showNotification(d.title || 'SyncAgent', {
     body: d.body || '',
     icon: 'icon-192.png',
     badge: 'icon-192.png',
-    tag: d.vibrate ? 'halfbrain-ping' : 'halfbrain',
+    tag: d.tag || (d.vibrate ? 'halfbrain-ping' : 'halfbrain'),
+    // la chiamata resta sullo schermo finché non la tocchi (dove il telefono lo permette)
+    ...(d.req ? { requireInteraction: true } : {}),
     renotify: true,
     // il "Ti penso" vibra sempre (Android); su iPhone vibra come ogni notifica
     ...(d.vibrate ? { vibrate: d.vibrate, silent: false } : {}),
