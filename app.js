@@ -5054,7 +5054,10 @@ function callGone(id, why) {
   call.incoming = null;
   callBuzz(false);
   $('#fk-call').hidden = true;
-  if (state.disguised) fkLine(Date.now(), why === 'answered' ? 'sync-02: sessione presa da un altro nodo' : 'sync-02: richiesta di connessione scaduta');
+  if (state.disguised) {
+    fkLine(Date.now(), why === 'answered' ? 'sync-02: sessione presa da un altro nodo' : 'sync-02: richiesta di connessione scaduta');
+    try { localStorage.setItem('hb-fk-calls', String(Date.now())); } catch { /* niente */ }
+  }
   callUi('off');
   callNotifClear();
 }
@@ -5155,6 +5158,21 @@ function callBroadcast({ payload: p }) {
   else if (p.t === 'ice') callOnIce(p).catch(console.error);
   else if (p.t === 'bye' && p.cid === call.id && (!call.peer || p.dev === call.peer)) { callClean(); note('Chiamata terminata'); }
 }
+// su OFF non arrivano notifiche di chiamata: aprendo la schermata finta, le chiamate perse
+// delle ultime 24 ore compaiono nel registro, una volta sola
+async function callFkLog() {
+  if (!state.brain?.half_b || !state.disguised) return;
+  let seen = 0;
+  try { seen = +localStorage.getItem('hb-fk-calls') || 0; } catch { /* niente */ }
+  const since = new Date(Math.max(seen, Date.now() - 24 * 3600e3)).toISOString();
+  const { data } = await sb.from('calls').select('id, created_at, state').eq('brain_id', state.brain.id)
+    .neq('side', state.side).in('state', ['missed', 'ringing']).gt('created_at', since).order('created_at');
+  const old = (data || []).filter(c => c.state === 'missed' || Date.now() - Date.parse(c.created_at) > CALL_RING_MS + 5000);
+  if (!old.length) return;
+  for (let i = 0; i < 40 && !fake.running; i++) await new Promise(r => setTimeout(r, 100));   // il registro si prepara in un attimo
+  for (const c of old) fkLine(Date.parse(c.created_at), 'sync-02: richiesta di connessione in entrata non accettata');
+  try { localStorage.setItem('hb-fk-calls', String(Date.now())); } catch { /* niente */ }
+}
 // aprendo l'app (anche dalla notifica): c'è una chiamata che sta squillando?
 async function callCheck() {
   if (!state.brain?.half_b || callOn()) return;
@@ -5162,6 +5180,7 @@ async function callCheck() {
   const { data } = await sb.from('calls').select('*').eq('brain_id', state.brain.id).eq('state', 'ringing')
     .neq('side', state.side).gte('created_at', since).order('created_at', { ascending: false }).limit(1);
   if (data?.[0]) callIncoming(data[0]);
+  callFkLog().catch(console.error);
 }
 
 // ---- comandi
