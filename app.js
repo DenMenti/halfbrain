@@ -238,6 +238,8 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="cap-head"><b>◷ Time capsule</b><span id="cap-left"></span></div>
     <p class="cap-q" id="cap-q"></p>
     <textarea id="cap-text" rows="5" maxlength="2000" placeholder="Scrivi qui. Nessuno lo leggerà prima del 31 dicembre, nemmeno tu."></textarea>
+    <div class="cap-label">Spazio libero · se vuoi</div>
+    <textarea id="cap-note" rows="3" maxlength="2000" placeholder="Quello che vuoi: un pensiero, un ricordo, una dedica…"></textarea>
     <div class="cap-label">Come ti senti</div>
     <div class="cap-moods" id="cap-moods"><button data-m="felice" style="--mc:#f2c94c" aria-label="Felice">😊</button><button data-m="innamorato" style="--mc:#e9675f" aria-label="Innamorato/a">🥰</button><button data-m="sereno" style="--mc:#6fcf97" aria-label="Sereno/a">😌</button><button data-m="stanco" style="--mc:#9aa0a6" aria-label="Stanco/a">😴</button><button data-m="nostalgico" style="--mc:#bb86fc" aria-label="Nostalgico/a">🥹</button><button data-m="ansia" style="--mc:#f2994a" aria-label="In ansia">😰</button><button data-m="triste" style="--mc:#56ccf2" aria-label="Triste">😢</button><button data-m="arrabbiato" style="--mc:#eb5757" aria-label="Arrabbiato/a">😠</button></div>
     <button class="cap-add" id="cap-music"><img alt="" hidden><span></span></button>
@@ -5397,6 +5399,7 @@ function capOpen() {
   $('#cap-q').textContent = cap.row.prompt;
   $('#cap-left').textContent = 'Si sigilla tra ' + capLeft();
   $('#cap-text').value = e?.body || '';
+  $('#cap-note').value = e?.note || '';
   cap.mood = e?.mood || null;
   cap.music = e?.music ? { ref: e.music, title: e.music_title, art: e.music_art } : null;
   cap.photo = null;
@@ -5450,6 +5453,7 @@ async function capSave() {
     const { data, error } = await sb.rpc('capsule_save', {
       p_capsule: cap.row.id, p_body: body, p_mood: cap.mood, p_music: cap.music?.ref || null,
       p_music_title: cap.music?.title || null, p_music_art: cap.music?.art || null, p_photo: path || null,
+      p_note: $('#cap-note').value.trim() || null,
     });
     if (error) throw error;
     cap.mine = Array.isArray(data) ? data[0] : data;
@@ -5608,7 +5612,7 @@ async function wrOpen(y = wrUnsealYear()) {
       const m = capMood(e.mood);
       return `<div class="wr-card" style="--mc:${m?.[2] || '#888'}"><b>${who}${m ? ` · <span class="wr-mood">${m[3]}</span>` : ''}</b>
         ${e.photo_path ? `<img class="wr-ph" data-path="${encodeURIComponent(e.photo_path)}" alt="">` : ''}
-        <p class="wr-txt"></p>
+        <p class="wr-txt"></p>${e.note ? '<p class="wr-note"></p>' : ''}
         ${e.music ? `<a class="wr-song" href="https://open.spotify.com/${e.music}" target="_blank" rel="noopener">${e.music_art ? `<img src="${e.music_art}" alt="">` : ''}<span></span></a>` : ''}</div>`;
     };
     slides.push({ bg: capMood(pair[me]?.mood || pair[other]?.mood)?.[2], html: `<div class="wr-kicker">${day}</div><h2 class="wr-q"></h2>
@@ -5619,6 +5623,7 @@ async function wrOpen(y = wrUnsealYear()) {
         [pair[me], pair[other]].forEach((e, i) => {
           if (!e || !cards[i]) return;
           const t = cards[i].querySelector('.wr-txt'); if (t) t.textContent = e.body;
+          const n = cards[i].querySelector('.wr-note'); if (n) n.textContent = e.note;
           const s = cards[i].querySelector('.wr-song span'); if (s) s.textContent = e.music_title || 'Brano su Spotify';
         });
       } });
