@@ -57,6 +57,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="fk-ver" id="fk-ver">v2.14.3 · build 8842</div>
   </div>
   <div class="fk-status"><i id="fk-dot"></i><div><b id="fk-state">Connessione al coordinatore…</b><span id="fk-sub">agent-01</span></div></div>
+  <div class="fk-call" id="fk-call" hidden><i></i><span><b>sync-02</b> · richiesta di connessione in entrata</span><em>tieni premuto per accettare</em></div>
   <div class="fk-prog" id="fk-prog" hidden><div class="fk-bar"><i id="fk-bar"></i></div><span id="fk-pct"></span></div>
   <div class="fk-last" id="fk-last"></div>
   <div class="fk-metrics">
@@ -186,7 +187,7 @@ document.body.insertAdjacentHTML('afterbegin', `
 
 <div class="lock" id="lock" hidden>
   <svg class="logo whole" width="64" height="64" viewBox="0 0 100 100">${HALVES(true, true)}</svg>
-  <p>halfbrain è bloccata</p>
+  <p>SyncAgent è bloccata</p>
   <button class="lock-btn" id="lock-go">Sblocca con Face ID</button>
   <button class="lock-alt" id="lock-alt">Usa la password</button>
   <button class="lock-alt" id="lock-back">Torna indietro</button>
@@ -195,6 +196,23 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button class="lock-btn">Entra</button>
   </form>
   <div class="lock-err" id="lock-err"></div>
+</div>
+
+<div class="call" id="call" hidden>
+  <video id="call-remote" playsinline autoplay></video>
+  <video id="call-local" playsinline autoplay muted hidden></video>
+  <div class="call-mid"><div class="call-sym">((·))</div><div class="call-st" id="call-st"></div></div>
+  <div class="call-in" id="call-in">
+    <button class="call-no" id="call-no">Rifiuta</button>
+    <button class="call-yes" id="call-yes-a">Rispondi</button>
+    <button class="call-yes" id="call-yes-v">Con video</button>
+  </div>
+  <div class="call-ctl" id="call-ctl" hidden>
+    <button id="call-mic">Microfono</button>
+    <button id="call-cam">Video</button>
+    <button id="call-flip">Gira</button>
+    <button class="call-no" id="call-end">Chiudi</button>
+  </div>
 </div>
 
 <section class="screen" id="s-chat">
@@ -219,6 +237,8 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="nudge-pop" id="nudge-pop" hidden><div class="np-dots"><i></i><i></i></div><b>Ti sto pensando</b><span id="np-who"></span></div>
   <div class="menu" id="menu" hidden>
     <button id="b-nudge">Ti penso</button>
+    <button id="b-call">Chiama</button>
+    <button id="b-vcall">Videochiama</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
     <button id="b-st-mine" hidden>Le mie storie</button>
@@ -596,6 +616,9 @@ function subscribe() {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'stories' }, p => {
       if (p.old?.id && state.stories.delete(p.old.id)) renderStoryRing();
     })
+    .on('broadcast', { event: 'call' }, callBroadcast)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'calls', filter: `brain_id=eq.${id}` }, p => callRow(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'calls', filter: `brain_id=eq.${id}` }, p => callRow(p.new))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .subscribe(async s => {
@@ -676,6 +699,7 @@ async function startChat() {
   touchSeen();
   arcInit().catch(console.error);
   bkSoon(4000);
+  callCheck().catch(console.error);
 }
 setInterval(() => { if (document.visibilityState === 'visible') bkSoon(0); }, 5 * 60e3);
 
@@ -916,8 +940,8 @@ function buildMsg(m) {
     img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
     el.append(img);
   }
-  if (m.nudge) {
-    el.className = 'msg nudge ' + (isMine(m) ? 'mine' : 'theirs');
+  if (m.nudge || m.call) {
+    el.className = 'msg nudge ' + (m.call ? 'callmsg ' : '') + (isMine(m) ? 'mine' : 'theirs');
     const t = document.createElement('div');
     t.className = 'nudge-line';
     el.append(t);
@@ -981,6 +1005,7 @@ function snippet(m) {
   if (!m || isExpired(m)) return null;
   if (m.once) return 'Istantanea';
   if (m.nudge) return 'Pensiero';
+  if (m.call) return m.call === 'video' ? 'Videochiamata persa' : 'Chiamata persa';
   if ((m.file_type || '').startsWith('audio/')) return 'Vocale';
   if (m.body) return m.body.length > 90 ? m.body.slice(0, 90) + '…' : m.body;
   if (m.gif_url) return 'GIF';
@@ -1037,7 +1062,7 @@ function jumpTo(id) {
 }
 
 function updateMeta(el, m) {
-  if (m.nudge) return updateNudge(el, m);
+  if (m.nudge || m.call) return updateNudge(el, m);
   updateQuote(el, m);
   if (m.once) updateOnce(el, m);
   updateReacts(el, m);
@@ -1363,7 +1388,8 @@ function heartSound() {
 function updateNudge(el, m) {
   const t = el.querySelector('.nudge-line');
   // si legge come un piccolo messaggio, dalla parte di chi l'ha mandato
-  t.innerHTML = '<b>Ti penso</b><small></small>';
+  t.innerHTML = m.call ? '<b></b><small></small>' : '<b>Ti penso</b><small></small>';
+  if (m.call) t.querySelector('b').textContent = '((·)) ' + (m.call === 'video' ? 'Videochiamata persa' : 'Chiamata persa');
   t.querySelector('small').textContent = fmtTime(m.created_at);
   if (m.read_at) {
     const left = TTL_MS - (Date.now() - Date.parse(m.read_at));
@@ -2209,8 +2235,8 @@ function openSheet(id) {
   const mine = state.reactions.get(id)?.get(state.side);
   [...$('#emojis').children].forEach(b => b.classList.toggle('on', b.textContent === mine));
   $('#a-copy').hidden = !m.body;
-  $('#a-save').hidden = !!m.once || !!m.nudge;
-  $('#a-reply').hidden = !!m.nudge;
+  $('#a-save').hidden = !!m.once || !!m.nudge || !!m.call;
+  $('#a-reply').hidden = !!m.nudge || !!m.call;
   $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
   $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Salva';
   $('#a-del').textContent = isMine(m) ? 'Elimina per tutti' : 'Elimina da questo dispositivo';
@@ -3250,7 +3276,7 @@ $('#b-arc-bk').onclick = async () => {
 };
 
 function archive(m) {
-  if (m?.nudge) return;
+  if (m?.nudge || m?.call) return;
   if (m?.once) return;   // le istantanee entrano nell'archivio solo se le salvi mentre le guardi
   if (!m?.id || arc.ids.has(m.id) || arc.queue.some(q => q.id === m.id)) return;
   arc.queue.push(m);
@@ -4879,5 +4905,329 @@ document.addEventListener('visibilitychange', async () => {
 
 setInterval(() => { if (state.brain?.half_b) { renderMessages(); renderHeader(); } }, 30_000);
 setInterval(cleanup, 5 * 60_000);
+
+/* ---------- Chiamate e videochiamate ----------
+   La riga in "calls" fa squillare (notifica "((·))") e dice chi ha risposto; offerta, risposta e
+   percorsi di rete passano sul canale in tempo reale del cervello; audio e video vanno diretti
+   da un telefono all'altro. */
+const CALL_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+const CALL_RING_MS = 45000;
+const CALL_DEV = crypto.randomUUID();   // questo dispositivo: risponde uno solo dei dispositivi di una metà
+const call = { id: null, role: null, video: false, pc: null, local: null, remote: null, peer: null, ice: [], ring: null, tick: null, live: 0, incoming: null, facing: 'user', buzz: null };
+
+const callOn = () => !!(call.id || call.incoming);
+async function callMedia(video, facing = 'user') {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true },
+    video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
+  });
+}
+const callMediaErr = e => e?.name === 'NotAllowedError' ? 'permesso negato (Impostazioni → app → Microfono/Fotocamera)'
+  : e?.name === 'NotFoundError' ? 'nessun microfono o fotocamera' : (e?.message || 'errore');
+function callSig(payload) {
+  state.channel?.send({ type: 'broadcast', event: 'call', payload: { ...payload, cid: call.id, dev: CALL_DEV, to: call.peer, side: state.side } });
+}
+function callNotifClear() {
+  navigator.serviceWorker?.ready.then(r => r.getNotifications({ tag: 'hb-call' })).then(ns => ns?.forEach(n => n.close())).catch(() => {});
+}
+
+// ---- interfaccia
+function callUi(mode, text) {
+  const box = $('#call');
+  box.hidden = mode === 'off';
+  box.dataset.mode = mode;
+  $('#call-in').hidden = mode !== 'in';
+  $('#call-ctl').hidden = mode === 'in' || mode === 'off';
+  $('#call-st').textContent = text || ({ out: 'Sto chiamando…', in: call.incoming?.video ? 'Videochiamata in arrivo' : 'Chiamata in arrivo', wait: 'Collegamento…', live: '0:00' })[mode] || '';
+  callPaintCtl();
+}
+function callPaintCtl() {
+  const a = call.local?.getAudioTracks()[0], v = call.local?.getVideoTracks()[0];
+  $('#call-mic').classList.toggle('off', !!a && !a.enabled);
+  $('#call-mic').textContent = a && !a.enabled ? 'Microfono spento' : 'Microfono';
+  const camOn = !!v && v.enabled && v.readyState === 'live';
+  $('#call-cam').classList.toggle('off', !camOn);
+  $('#call-cam').textContent = camOn ? 'Video' : 'Video spento';
+  $('#call-flip').hidden = !camOn;
+  const lv = $('#call-local');
+  lv.hidden = !camOn;
+  if (camOn && lv.srcObject !== call.local) { lv.srcObject = call.local; lv.play().catch(() => {}); }
+}
+function callTimer() {
+  clearInterval(call.tick);
+  call.live = Date.now();
+  call.tick = setInterval(() => {
+    const s = Math.floor((Date.now() - call.live) / 1000);
+    $('#call-st').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 1000);
+}
+function callBuzz(on) {
+  clearInterval(call.buzz); call.buzz = null;
+  if (!on) { navigator.vibrate?.(0); return; }
+  const go = () => navigator.vibrate?.([600, 250, 600]);
+  go(); call.buzz = setInterval(go, 2000);
+}
+
+// ---- connessione diretta
+function callPc() {
+  const pc = new RTCPeerConnection({ iceServers: CALL_ICE });
+  call.pc = pc;
+  call.remote = new MediaStream();
+  const rv = $('#call-remote');
+  rv.srcObject = call.remote;
+  pc.onicecandidate = e => { if (e.candidate) callSig({ t: 'ice', c: e.candidate.toJSON() }); };
+  pc.ontrack = e => {
+    call.remote.addTrack(e.track);
+    if (e.track.kind === 'video') {
+      const show = () => $('#call').classList.toggle('has-video', !e.track.muted && e.track.readyState === 'live');
+      e.track.onmute = show; e.track.onunmute = show; e.track.onended = show; show();
+    }
+    rv.play().catch(() => {});
+  };
+  pc.onconnectionstatechange = () => {
+    const s = pc.connectionState;
+    if (s === 'connected') { if (!call.tick) { callUi('live'); callTimer(); } }
+    else if (s === 'failed') { note('Collegamento non riuscito su questa rete'); callEnd('ended'); }
+    else if (s === 'disconnected') setTimeout(() => { if (call.pc === pc && pc.connectionState === 'disconnected') callEnd('ended'); }, 8000);
+  };
+  return pc;
+}
+async function callAddIce() {
+  const pc = call.pc;
+  if (!pc?.remoteDescription) return;
+  for (const c of call.ice.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+}
+function callVideoSender() {
+  return call.pc?.getTransceivers().find(t => t.receiver.track?.kind === 'video')?.sender || null;
+}
+
+// ---- chi chiama
+async function callStart(video) {
+  $('#menu').hidden = true;
+  if (callOn()) return note('C\'è già una chiamata in corso');
+  if (!state.brain?.half_b) return;
+  try { call.local = await callMedia(video); }
+  catch (e) { return note('Chiamata non partita: ' + callMediaErr(e)); }
+  try {
+    await ensureAuth();
+    const { data, error } = await sb.from('calls').insert({ brain_id: state.brain.id, video }).select().single();
+    if (error) throw error;
+    call.id = data.id; call.role = 'caller'; call.video = video; call.peer = null;
+    callUi('out');
+    clearTimeout(call.ring);
+    call.ring = setTimeout(() => callEnd('missed'), CALL_RING_MS);
+  } catch (e) {
+    console.error(e); callClean();
+    note('Chiamata non partita: ' + errIt(e));
+  }
+}
+async function callOnReady(p) {
+  if (call.role !== 'caller' || p.cid !== call.id || call.peer) return;
+  call.peer = p.dev;
+  clearTimeout(call.ring);
+  callUi('wait');
+  const pc = callPc();
+  call.local.getAudioTracks().forEach(t => pc.addTrack(t, call.local));
+  const v = call.local.getVideoTracks()[0];
+  if (v) pc.addTrack(v, call.local); else pc.addTransceiver('video', { direction: 'sendrecv' });
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  callSig({ t: 'offer', sdp: pc.localDescription.toJSON() });
+}
+
+// ---- chi riceve
+function callIncoming(row) {
+  if (!row || row.state !== 'ringing' || row.side === state.side) return;
+  if (Date.now() - Date.parse(row.created_at) > CALL_RING_MS + 5000) return;
+  if (call.id || call.incoming?.id === row.id) return;
+  call.incoming = row;
+  callBuzz(true);
+  if (state.disguised) {
+    $('#fk-call').hidden = false;
+    fkLine(Date.now(), 'sync-02: richiesta di connessione in entrata');
+  } else callUi('in');
+  clearTimeout(call.ring);
+  call.ring = setTimeout(() => callGone(row.id), Math.max(1000, CALL_RING_MS + 5000 - (Date.now() - Date.parse(row.created_at))));
+}
+function callGone(id, why) {
+  if (call.incoming?.id !== id || call.id) return;
+  call.incoming = null;
+  callBuzz(false);
+  $('#fk-call').hidden = true;
+  if (state.disguised) fkLine(Date.now(), why === 'answered' ? 'sync-02: sessione presa da un altro nodo' : 'sync-02: richiesta di connessione scaduta');
+  callUi('off');
+  callNotifClear();
+}
+async function callAnswer(video) {
+  const row = call.incoming;
+  if (!row) return;
+  callBuzz(false);
+  try { call.local = await callMedia(video); }
+  catch (e) { note('Non riesco a rispondere: ' + callMediaErr(e)); return; }
+  const { data, error } = await sb.from('calls').update({ state: 'answered', answered_at: new Date().toISOString() })
+    .eq('id', row.id).eq('state', 'ringing').select().maybeSingle();
+  if (error || !data) { call.local.getTracks().forEach(t => t.stop()); call.local = null; callGone(row.id); return note('La chiamata è già chiusa'); }
+  call.incoming = null;
+  $('#fk-call').hidden = true;
+  call.id = row.id; call.role = 'callee'; call.video = video; call.peer = null;
+  clearTimeout(call.ring);
+  callNotifClear();
+  callUi('wait');
+  callPc();
+  callSig({ t: 'ready' });
+  // se l'altra parte non risponde entro 20 secondi, si chiude
+  call.ring = setTimeout(() => { if (call.id === row.id && !call.tick) { note('Collegamento non riuscito'); callEnd('ended'); } }, 20000);
+}
+async function callOnOffer(p) {
+  if (call.role !== 'callee' || p.cid !== call.id || p.to !== CALL_DEV) return;
+  call.peer = p.dev;
+  const pc = call.pc;
+  await pc.setRemoteDescription(p.sdp);
+  call.local.getAudioTracks().forEach(t => pc.addTrack(t, call.local));
+  const vt = pc.getTransceivers().find(t => t.receiver.track?.kind === 'video');
+  if (vt) {
+    vt.direction = 'sendrecv';
+    const v = call.local.getVideoTracks()[0];
+    if (v) { await vt.sender.replaceTrack(v); vt.sender.setStreams?.(call.local); }
+  }
+  const ans = await pc.createAnswer();
+  await pc.setLocalDescription(ans);
+  callSig({ t: 'answer', sdp: pc.localDescription.toJSON() });
+  await callAddIce();
+}
+async function callOnAnswer(p) {
+  if (call.role !== 'caller' || p.cid !== call.id || p.dev !== call.peer || p.to !== CALL_DEV) return;
+  await call.pc.setRemoteDescription(p.sdp);
+  await callAddIce();
+}
+async function callOnIce(p) {
+  if (p.cid !== call.id || (call.peer && p.dev !== call.peer) || p.to !== CALL_DEV) return;
+  call.ice.push(p.c);
+  await callAddIce();
+}
+async function callDecline() {
+  const row = call.incoming;
+  if (!row) return;
+  callGone(row.id);
+  await sb.from('calls').update({ state: 'declined', ended_at: new Date().toISOString() }).eq('id', row.id).eq('state', 'ringing');
+}
+
+// ---- fine
+function callClean() {
+  clearTimeout(call.ring); clearInterval(call.tick); callBuzz(false);
+  try { call.pc?.close(); } catch { /* niente */ }
+  call.local?.getTracks().forEach(t => t.stop());
+  call.remote?.getTracks().forEach(t => t.stop());
+  $('#call-remote').srcObject = null; $('#call-local').srcObject = null;
+  $('#call').classList.remove('has-video');
+  Object.assign(call, { id: null, role: null, pc: null, local: null, remote: null, peer: null, ice: [], ring: null, tick: null, live: 0 });
+  callUi('off');
+}
+async function callEnd(st) {
+  const id = call.id, role = call.role, video = call.video, live = !!call.tick;
+  if (!id) return callClean();
+  if (live || call.peer) callSig({ t: 'bye' });
+  callClean();
+  if (st === 'missed' && role === 'caller' && !live) {
+    // nessuno ha risposto: resta "((·))" in chat
+    const { data } = await sb.from('calls').update({ state: 'missed', ended_at: new Date().toISOString() }).eq('id', id).eq('state', 'ringing').select().maybeSingle();
+    if (data) await sb.from('messages').insert({ brain_id: state.brain.id, call: video ? 'video' : 'audio' }).then(({ error }) => { if (error) console.error(error); });
+  } else {
+    await sb.from('calls').update({ state: 'ended', ended_at: new Date().toISOString() }).eq('id', id).in('state', ['ringing', 'answered']);
+  }
+}
+// cambi di stato visti dal server (l'altra metà ha rifiutato, un altro dispositivo ha risposto, ecc.)
+function callRow(row) {
+  if (!row) return;
+  if (row.side !== state.side) {
+    if (row.state === 'ringing') return callIncoming(row);
+    if (call.incoming?.id === row.id) return callGone(row.id, row.state === 'answered' ? 'answered' : null);
+  }
+  if (row.id !== call.id) return;
+  if (row.state === 'declined') { note('Non può rispondere adesso'); callClean(); }
+  else if (row.state === 'missed' || row.state === 'ended') callClean();
+}
+function callBroadcast({ payload: p }) {
+  if (!p || p.side === state.side) return;
+  if (p.t === 'ready') callOnReady(p).catch(e => { console.error(e); callEnd('ended'); });
+  else if (p.t === 'offer') callOnOffer(p).catch(e => { console.error(e); callEnd('ended'); });
+  else if (p.t === 'answer') callOnAnswer(p).catch(e => { console.error(e); callEnd('ended'); });
+  else if (p.t === 'ice') callOnIce(p).catch(console.error);
+  else if (p.t === 'bye' && p.cid === call.id && (!call.peer || p.dev === call.peer)) { callClean(); note('Chiamata terminata'); }
+}
+// aprendo l'app (anche dalla notifica): c'è una chiamata che sta squillando?
+async function callCheck() {
+  if (!state.brain?.half_b || callOn()) return;
+  const since = new Date(Date.now() - CALL_RING_MS - 5000).toISOString();
+  const { data } = await sb.from('calls').select('*').eq('brain_id', state.brain.id).eq('state', 'ringing')
+    .neq('side', state.side).gte('created_at', since).order('created_at', { ascending: false }).limit(1);
+  if (data?.[0]) callIncoming(data[0]);
+}
+
+// ---- comandi
+$('#b-call').onclick = e => { e.stopPropagation(); callStart(false); };
+$('#b-vcall').onclick = e => { e.stopPropagation(); callStart(true); };
+$('#call-yes-a').onclick = () => callAnswer(false);
+$('#call-yes-v').onclick = () => callAnswer(true);
+$('#call-no').onclick = () => callDecline();
+$('#call-end').onclick = () => callEnd(call.tick || call.peer ? 'ended' : 'missed');
+$('#call-mic').onclick = () => {
+  const a = call.local?.getAudioTracks()[0];
+  if (a) a.enabled = !a.enabled;
+  callPaintCtl();
+};
+$('#call-cam').onclick = async () => {
+  if (!call.local) return;
+  let v = call.local.getVideoTracks()[0];
+  if (v && v.readyState === 'live') { v.enabled = !v.enabled; return callPaintCtl(); }
+  try {
+    const s = await callMedia(true, call.facing).then(st => { st.getAudioTracks().forEach(t => t.stop()); return st; });
+    v = s.getVideoTracks()[0];
+    call.local.getVideoTracks().forEach(t => { call.local.removeTrack(t); t.stop(); });
+    call.local.addTrack(v);
+    await callVideoSender()?.replaceTrack(v);
+  } catch (e) { note('Video non disponibile: ' + callMediaErr(e)); }
+  callPaintCtl();
+};
+$('#call-flip').onclick = async () => {
+  const old = call.local?.getVideoTracks()[0];
+  if (!old) return;
+  call.facing = call.facing === 'user' ? 'environment' : 'user';
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: call.facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const v = s.getVideoTracks()[0];
+    await callVideoSender()?.replaceTrack(v);
+    call.local.removeTrack(old); old.stop(); call.local.addTrack(v);
+    $('#call-local').srcObject = null;
+    $('#call').classList.toggle('back-cam', call.facing === 'environment');
+  } catch (e) { note('Non riesco a cambiare fotocamera'); }
+  callPaintCtl();
+};
+// dalla schermata finta: si tiene premuta la riga, al rilascio si risponde (con Face ID se attivo)
+{
+  const row = $('#fk-call');
+  let t = null, armed = false;
+  const reset = () => { clearTimeout(t); t = null; row.classList.remove('hold'); };
+  row.addEventListener('pointerdown', () => {
+    armed = false;
+    row.classList.add('hold');
+    t = setTimeout(() => { armed = true; navigator.vibrate?.(20); }, 900);
+  });
+  row.addEventListener('pointerup', async () => {
+    reset();
+    if (!armed || !call.incoming) return;
+    armed = false;
+    if (lockId()) {
+      try { if (!(await faceCheck())) return; }
+      catch (e) { console.error(e); fkLine(Date.now(), 'sync-02: autenticazione non riuscita'); return; }
+    }
+    callAnswer(false);
+  });
+  ['pointercancel', 'pointerleave'].forEach(ev => row.addEventListener(ev, () => { reset(); armed = false; }));
+  row.addEventListener('contextmenu', e => e.preventDefault());
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') setTimeout(() => callCheck().catch(console.error), 1500);
+});
 
 boot();
