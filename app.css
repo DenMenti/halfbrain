@@ -731,3 +731,6 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .wr-months i.top{background:var(--wr)}
 .wr-months span{font-size:10px;opacity:.6}
 .wr-first{font-weight:500;font-style:italic}
+#s-archive.selecting #b-arc-bk{display:none}
+.arc-selbar button{white-space:nowrap}
+#b-sel-dl{font-size:18px;padding-left:10px;padding-right:10px}
