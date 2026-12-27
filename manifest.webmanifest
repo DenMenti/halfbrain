@@ -1,6 +1,6 @@
 {
-  "name": "halfbrain",
-  "short_name": "halfbrain",
+  "name": "SyncAgent",
+  "short_name": "SyncAgent",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
