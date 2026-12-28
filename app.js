@@ -302,7 +302,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-call">Chiama</button>
     <button id="b-vcall">Videochiama</button>
     <button id="b-avtest">Prova microfono e video</button>
-    <button id="b-dice">🎲 Gioco del dado</button>
+    <button id="b-dice">🎮 Games</button>
     <button id="b-cap">Time capsule</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
@@ -1051,6 +1051,9 @@ function buildMsg(m) {
   if (diceInvite(m)) {
     el.classList.add('dicemsg');
     el.append(diceCard(m));
+  } else if (ynInvite(m)) {
+    el.classList.add('dicemsg');
+    el.append(ynCard(m));
   } else if (m.body) {
     const t = document.createElement('div');
     t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-res' : '');
@@ -1137,6 +1140,7 @@ function updateMeta(el, m) {
   updateQuote(el, m);
   if (m.once) updateOnce(el, m);
   if (diceInvite(m)) diceCardPaint(el, m);
+  if (ynInvite(m)) ynCardPaint(el, m);
   if (m.game?.act === 'ask') diceAskPaint(el, m);
   updateReacts(el, m);
   const bubble = el.querySelector('.bubble');
@@ -6156,23 +6160,27 @@ document.addEventListener('visibilitychange', () => {
 });
 
 
-/* ---- Gioco del dado. Chi vuole giocare scrive titolo e tema e le sei vincite (una riga per numero).
-   Le vincite restano sul server (tabella dice_games, migrazione 029): l'invito in chat non le contiene.
-   L'altra metà tira una volta sola (il numero lo decide il server), vede solo la sua vincita
-   e decide: la ritira o la lascia lì. In chat arriva cosa è uscito e cosa ha deciso.
-   Può chiedere di vedere tutte le vincite in palio: le vede solo se chi ha creato il gioco approva.
-   Gli inviti vecchi con le vincite dentro (game.p) funzionano ancora come prima. */
+/* ---- Games. Giochi a premi segreti (dado, gratta e vinci, ruota): chi crea scrive titolo e tema
+   e le vincite; le vincite restano sul server (tabella dice_games, migrazioni 029–030) e chi gioca
+   vede solo la sua. Il risultato lo decide il server, una volta sola. Chi gioca ritira o lascia lì
+   (in chat arriva comunque il messaggio) e può chiedere di vedere tutte le vincite: le vede solo
+   se chi ha creato il gioco approva. Più sotto, "Sì · no · forse". */
 const DICE = {
   title: 'Vuoi tentare di vincere?',
-  invite: 'Tira il dado.',
   consent: 'Tra le vincite c\'è anche una foto esplicita. Puoi sempre dire di no.',
   rolling: 'Vediamo…',
   take: 'Preso. Ora sai cosa aspettarti.',
-  leave: 'Va bene così. Il dado ha tutto il tempo del mondo.',
+  leave: 'Va bene così. Il premio ha tutto il tempo del mondo.',
 };
-const diceInvite = m => m?.game?.k === 'dice' && !m.game.of;
+const GK = {
+  dice: { emoji: '🎲', name: 'Dado', cta: 'Tira il dado.', go: 'Tira il dado', fixed: 6, out: n => 'È uscito il ' + n },
+  scratch: { emoji: '🎟️', name: 'Gratta e vinci', cta: 'Gratta una casella.', go: null, fixed: 6, out: () => 'Sotto la casella c\'era' },
+  wheel: { emoji: '🎡', name: 'Ruota', cta: 'Gira la ruota.', go: 'Gira la ruota', min: 4, max: 12, out: n => 'La ruota si è fermata sul ' + n },
+};
+const gk = m => GK[m?.game?.k] || GK.dice;
+const diceInvite = m => !!GK[m?.game?.k] && !m.game.of;
 const diceT = m => (typeof m?.game?.t === 'string' && m.game.t.trim()) ? m.game.t.trim().slice(0, 120) : DICE.title;
-// solo per gli inviti vecchi, che portavano le vincite nel messaggio
+// solo per i primissimi inviti del dado, che portavano le vincite nel messaggio
 const diceP = m => {
   const p = m?.game?.p;
   return Array.isArray(p) && p.length === 6 ? p.map(x => String(Array.isArray(x) ? x[0] : x || '').slice(0, 90) || '—') : null;
@@ -6182,13 +6190,11 @@ function diceNum(id) {
   for (const c of String(id)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return Math.floor((h / 4294967296) * 6) + 1;
 }
-const diceAll = id => [...state.messages.values()].filter(x => x.game?.k === 'dice' && x.game.of === id && !isExpired(x));
-// cosa ha deciso chi ha tirato: 'take' vince su 'left'
+const diceAll = id => [...state.messages.values()].filter(x => x.game?.of === id && !isExpired(x));
 const diceRes = id => {
   const rs = diceAll(id);
   return rs.find(x => x.game.act === 'take' || (x.game.n && !x.game.act)) || rs.find(x => x.game.act === 'left') || null;
 };
-// la richiesta di vedere le vincite: l'ultima parola in chat (ask, okread, noread)
 const diceReveal = id => diceAll(id).filter(x => ['ask', 'okread', 'noread'].includes(x.game.act))
   .sort((a, b) => a.created_at.localeCompare(b.created_at)).pop()?.game.act || null;
 const diceWon = (m, r) => r?.game.w || diceP(m)?.[r.game.n - 1] || '';
@@ -6197,7 +6203,7 @@ function diceCard(m) {
   c.className = 'dice-card';
   c.setAttribute('role', 'button');
   c.innerHTML = '<b></b><span></span>';
-  c.querySelector('b').textContent = '🎲 ' + diceT(m);
+  c.querySelector('b').textContent = gk(m).emoji + ' ' + diceT(m);
   c.onclick = () => {
     const cur = state.messages.get(m.id);
     if (!cur) return;
@@ -6212,15 +6218,14 @@ function diceCardPaint(el, m) {
   const r = diceRes(m.id), mine = isMine(m), rv = diceReveal(m.id);
   let txt;
   if (r) {
-    const what = 'È uscito il ' + r.game.n + ': ' + diceWon(m, r);
+    const what = gk(m).out(r.game.n) + ': ' + diceWon(m, r);
     txt = what + (r.game.act === 'left' ? (mine ? ' · lasciato lì' : ' · lasciato lì, tocca se cambi idea') : ' · ritirato');
-  } else txt = mine ? 'Inviato · aspetta che tiri' : DICE.invite;
+  } else txt = mine ? 'Inviato · aspetta che giochi' : gk(m).cta;
   if (rv === 'okread' && !mine) txt += ' · tocca per vedere tutte le vincite';
   c.querySelector('span').textContent = txt;
   c.classList.toggle('done', !!r && r.game.act !== 'left');
   c.classList.toggle('wait', mine && !m.game.g);
 }
-// sotto la richiesta di vedere le vincite, chi ha creato il gioco trova Approva / Rifiuta
 function diceAskActs(m) {
   const box = document.createElement('div');
   box.className = 'dice-askacts';
@@ -6249,8 +6254,8 @@ async function diceAnswer(ask, ok) {
     const { error } = await sb.rpc('dice_answer', { p_game: inv.game.g, p_ok: ok });
     if (error) throw error;
     await diceMsg({
-      body: ok ? '🎲 Ok: puoi vedere tutte le vincite in palio.' : '🎲 Le vincite restano un segreto.',
-      game: { k: 'dice', of: inv.id, act: ok ? 'okread' : 'noread' }, reply_to: ask.id,
+      body: ok ? '🎁 Ok: puoi vedere tutte le vincite in palio.' : '🎁 Le vincite restano un segreto.',
+      game: { k: inv.game.k, of: inv.id, act: ok ? 'okread' : 'noread' }, reply_to: ask.id,
     });
   } catch (e) { console.error(e); note('Non riuscito: ' + errIt(e)); }
 }
@@ -6264,44 +6269,88 @@ function diceOv() {
   }
   return ov;
 }
-// prima di mandarlo, chi crea il gioco scrive titolo e tema e le sei vincite
-function diceSend() {
-  const ov = diceOv();
+// il menu dei giochi
+$('#b-dice').onclick = e => {
+  e.stopPropagation();
+  $('#menu').hidden = true;
+  pickMenu('Games', [
+    ['🎲 Dado', () => diceSend('dice')],
+    ['🎟️ Gratta e vinci', () => diceSend('scratch')],
+    ['🎡 Ruota', () => diceSend('wheel')],
+    ['✅ Sì · no · forse', () => ynStart()],
+    ['Annulla', null, 'dim'],
+  ]);
+};
+// prima di mandarlo, chi crea il gioco scrive titolo e tema e le vincite
+function diceSend(kind) {
+  const K = GK[kind], ov = diceOv();
+  let count = K.fixed || 6;
   ov.innerHTML = `
     <button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in dice-edit">
-      <h2>Il tuo gioco</h2>
+      <h2>${K.emoji} ${K.name}</h2>
       <p class="dice-sub">Titolo e tema</p>
       <textarea class="dice-theme" maxlength="120" rows="2" autocomplete="off"></textarea>
-      <p class="dice-sub">Cosa c'è dietro ogni numero? Chi tira vedrà solo il suo.</p>
-      <div class="dice-rows">${[1, 2, 3, 4, 5, 6].map(n => `<div class="dice-row"><span class="dn">${n}</span><input class="pn" maxlength="90" enterkeyhint="${n < 6 ? 'next' : 'done'}" autocomplete="off"></div>`).join('')}</div>
+      <p class="dice-sub">Cosa c'è in palio? Chi gioca vedrà solo la sua vincita.</p>
+      <div class="dice-rows"></div>
+      ${K.fixed ? '' : '<div class="dice-count"><button class="minus" type="button">− spicchio</button><button class="plus" type="button">+ spicchio</button></div>'}
       <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
-  const ins = [...ov.querySelectorAll('.pn')], theme = ov.querySelector('.dice-theme');
-  ins.forEach((x, k) => x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || x).focus(); if (!ins[k + 1]) x.blur(); } }));
+  const rowsBox = ov.querySelector('.dice-rows'), theme = ov.querySelector('.dice-theme');
+  const rows = () => [...rowsBox.querySelectorAll('.pn')];
+  const draw = () => {
+    const old = rows().map(x => x.value);
+    rowsBox.innerHTML = Array.from({ length: count }, (_, k) => `<div class="dice-row"><span class="dn">${k + 1}</span><input class="pn" maxlength="90" enterkeyhint="${k + 1 < count ? 'next' : 'done'}" autocomplete="off"></div>`).join('');
+    rows().forEach((x, k) => {
+      x.value = old[k] || '';
+      x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const nx = rows()[k + 1]; if (nx) nx.focus(); else x.blur(); } });
+    });
+    const mi = ov.querySelector('.minus'), pl = ov.querySelector('.plus');
+    if (mi) mi.disabled = count <= K.min;
+    if (pl) pl.disabled = count >= K.max;
+  };
+  draw();
+  ov.querySelector('.minus')?.addEventListener('click', () => { if (count > K.min) { count--; draw(); } });
+  ov.querySelector('.plus')?.addEventListener('click', () => { if (count < K.max) { count++; draw(); rows()[count - 1].focus(); } });
   ov.hidden = false;
   const close = () => { ov.hidden = true; ov.innerHTML = ''; };
   ov.querySelector('.dice-x').onclick = close;
   ov.querySelector('.dice-send').onclick = async e => {
-    const p = ins.map(x => x.value.trim());
+    const p = rows().map(x => x.value.trim());
     const miss = p.findIndex(x => !x);
-    if (miss >= 0) { note('Manca la vincita del ' + (miss + 1)); ins[miss].focus(); return; }
+    if (miss >= 0) { note('Manca la vincita del ' + (miss + 1)); rows()[miss].focus(); return; }
     const t = theme.value.replace(/\s+/g, ' ').trim().slice(0, 120);
     e.target.disabled = true;
     try {
       await ensureAuth();
-      const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p });
+      const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p, p_kind: kind });
       if (error) throw error;
       const tt = t || DICE.title;
-      await diceMsg({ body: '🎲 ' + tt + (/[.!?…]$/.test(tt) ? ' ' : '. ') + DICE.invite, game: t ? { k: 'dice', g, t } : { k: 'dice', g } });
+      await diceMsg({ body: K.emoji + ' ' + tt + (/[.!?…]$/.test(tt) ? ' ' : '. ') + K.cta, game: t ? { k: kind, g, t } : { k: kind, g } });
       close();
     } catch (err) { console.error(err); e.target.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
   };
   setTimeout(() => theme.focus(), 50);
 }
-$('#b-dice').onclick = e => { e.stopPropagation(); $('#menu').hidden = true; diceSend(); };
 
 const DIE_HTML = `<div class="die" data-n="1"><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="face f${f}">${'<i></i>'.repeat(f)}</div>`).join('')}</div></div>`;
+// spicchi alterni chiari e scuri; con un numero dispari l'ultimo ha un colore suo, così non tocca uno uguale
+const wheelFill = (k, count) => count % 2 && k === count - 1 ? '#8a5a32' : k % 2 ? ['#3a2a1f', '#2a1d14'][(k >> 1) % 2] : ['#e0a458', '#f0c286'][(k >> 1) % 2];
+function wheelHtml(count) {
+  const r = 120, c = 130, step = 360 / count;
+  let paths = '', nums = '';
+  for (let k = 0; k < count; k++) {
+    const a0 = (k * step - 90) * Math.PI / 180, a1 = ((k + 1) * step - 90) * Math.PI / 180, am = ((k + 0.5) * step - 90) * Math.PI / 180;
+    const big = step > 180 ? 1 : 0;
+    paths += `<path d="M${c},${c} L${c + r * Math.cos(a0)},${c + r * Math.sin(a0)} A${r},${r} 0 ${big} 1 ${c + r * Math.cos(a1)},${c + r * Math.sin(a1)} Z" fill="${wheelFill(k, count)}" stroke="#1a1412" stroke-width="2"/>`;
+    nums += `<text x="${c + r * 0.68 * Math.cos(am)}" y="${c + r * 0.68 * Math.sin(am)}" text-anchor="middle" dominant-baseline="central" fill="${k % 2 || (count % 2 && k === count - 1) ? '#f3e6d6' : '#1a1412'}" font-size="22" font-weight="700">${k + 1}</text>`;
+  }
+  return `<div class="wheel"><div class="wheel-pin"></div><svg class="wheel-svg" viewBox="0 0 260 260">${paths}${nums}<circle cx="${c}" cy="${c}" r="16" fill="#1a1412" stroke="#e0a458" stroke-width="3"/></svg></div>`;
+}
+const wheelAngle = (n, count, turns = 0) => turns * 360 - ((n - 0.5) * 360 / count);
+function scratchHtml() {
+  return '<div class="scr">' + [1, 2, 3, 4, 5, 6].map(k => `<div class="scr-cell" data-k="${k}"><b></b><canvas></canvas><span class="scr-n">${k}</span></div>`).join('') + '</div>';
+}
 function diceListHtml(list, n) {
   return '<ol class="dice-list">' + list.map((x, k) => `<li class="${k + 1 === n ? 'won' : ''}"><span>${k + 1}</span><b></b></li>`).join('') + '</ol>';
 }
@@ -6313,57 +6362,58 @@ async function diceMineView(m) {
   catch (e) { return note('Gioco non disponibile: ' + errIt(e)); }
   const ov = diceOv();
   ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in"><h2></h2><p class="dice-sub"></p>${diceListHtml(v.prizes || [], v.n)}</div>`;
-  ov.querySelector('h2').textContent = diceT(m);
-  ov.querySelector('.dice-sub').textContent = v.n ? 'È uscito il ' + v.n : 'Non ha ancora tirato';
+  ov.querySelector('h2').textContent = gk(m).emoji + ' ' + diceT(m);
+  ov.querySelector('.dice-sub').textContent = v.n ? gk(m).out(v.n) + ': ' + v.prizes[v.n - 1] : 'Non ha ancora giocato';
   diceFillList(ov, v.prizes || []);
   ov.hidden = false;
   ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
 }
-// chi riceve: tira, vede solo la sua vincita, decide; può chiedere di vedere le altre
+// chi riceve: gioca, vede solo la sua vincita, decide; può chiedere di vedere le altre
 async function diceOpen(m) {
   input.blur();
-  const legacy = !m.game.g;
-  let v = { n: null, prize: null, reveal: null, prizes: null };
+  const kind = GK[m.game.k] ? m.game.k : 'dice', K = GK[kind], legacy = !m.game.g;
+  let v = { n: null, prize: null, reveal: null, prizes: null, count: 6 };
   if (legacy) {
     const n = diceNum(m.id), p = diceP(m) || [];
-    v = { n: null, prize: p[n - 1], legacyN: n };
+    v = { n: null, prize: p[n - 1] || '—', legacyN: n, count: 6 };
   } else {
     try { const r = await sb.rpc('dice_view', { p_game: m.game.g }); if (r.error) throw r.error; v = r.data; }
     catch (e) { return note('Gioco non disponibile: ' + errIt(e)); }
   }
+  const count = v.count || K.fixed || 6;
   const ov = diceOv();
   ov.innerHTML = `
     <button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in">
       <h2></h2><p class="dice-sub"></p>
-      ${DIE_HTML}
-      <button class="dice-go">Tira il dado</button>
+      <div class="dice-stage">${kind === 'wheel' ? wheelHtml(count) : kind === 'scratch' ? scratchHtml() : DIE_HTML}</div>
+      ${K.go ? `<button class="dice-go">${K.go}</button>` : ''}
       <p class="dice-fine"></p>
       <div class="dice-prize" hidden><em></em><b></b></div>
       <div class="dice-acts" hidden><button class="dice-take">Ritiro il premio</button><button class="dice-leave">Lo lascio lì</button></div>
       <p class="dice-msg" hidden></p>
       <div class="dice-reveal" hidden></div>
     </div>`;
-  ov.querySelector('h2').textContent = diceT(m);
-  ov.querySelector('.dice-sub').textContent = DICE.invite;
+  ov.querySelector('h2').textContent = K.emoji + ' ' + diceT(m);
+  ov.querySelector('.dice-sub').textContent = K.cta;
   ov.querySelector('.dice-fine').textContent = DICE.consent;
   ov.hidden = false;
   const close = () => { ov.hidden = true; ov.innerHTML = ''; };
   ov.querySelector('.dice-x').onclick = close;
-  const die = ov.querySelector('.die'), go = ov.querySelector('.dice-go');
+  const go = ov.querySelector('.dice-go');
   const paint = () => {
     const r = diceRes(m.id), rv = diceReveal(m.id);
-    go.hidden = true;
+    if (go) go.hidden = true;
     ov.querySelector('.dice-fine').hidden = true;
-    die.dataset.n = v.n;
-    die.classList.remove('rolling');
+    if (kind === 'dice') { const d = ov.querySelector('.die'); d.dataset.n = v.n; d.classList.remove('rolling'); }
+    if (kind === 'wheel' && !ov.querySelector('.wheel-svg').style.transform) ov.querySelector('.wheel-svg').style.transform = `rotate(${wheelAngle(v.n, count)}deg)`;
+    if (kind === 'scratch' && !ov.querySelector('.scr-cell.open')) ov.querySelector('.dice-stage').hidden = true;
     ov.querySelector('.dice-sub').textContent = r?.game.act === 'left' ? 'L\'avevi lasciata lì.' : r ? 'L\'hai ritirata.' : '';
-    ov.querySelector('.dice-prize em').textContent = 'È uscito il ' + v.n;
+    ov.querySelector('.dice-prize em').textContent = K.out(v.n);
     ov.querySelector('.dice-prize b').textContent = v.prize;
     ov.querySelector('.dice-prize').hidden = false;
     ov.querySelector('.dice-acts').hidden = !!r && r.game.act !== 'left';
     ov.querySelector('.dice-leave').hidden = !!r;
-    // l'elenco completo: solo se chi ha creato il gioco ha detto sì
     const box = ov.querySelector('.dice-reveal');
     if (legacy) { box.hidden = true; return; }
     box.hidden = false;
@@ -6376,37 +6426,49 @@ async function diceOpen(m) {
         try {
           const { error } = await sb.rpc('dice_ask', { p_game: m.game.g });
           if (error) throw error;
-          await diceMsg({ body: '🎲 Vorrei vedere tutte le vincite in palio.', game: { k: 'dice', of: m.id, act: 'ask' }, reply_to: m.id });
+          await diceMsg({ body: '🎁 Vorrei vedere tutte le vincite in palio.', game: { k: kind, of: m.id, act: 'ask' }, reply_to: m.id });
           paint();
         } catch (err) { console.error(err); e.target.disabled = false; note('Non riuscito: ' + errIt(err)); }
       };
     }
   };
+  // il risultato lo decide il server (una volta sola); i primissimi inviti del dado lo ricavano dall'id
+  const roll = async () => {
+    if (legacy) { v.n = v.legacyN; return; }
+    const r = await sb.rpc('dice_roll', { p_game: m.game.g });
+    if (r.error) throw r.error;
+    Object.assign(v, r.data);
+  };
   if (v.n) paint();
-  go.onclick = async () => {
+  else if (kind === 'scratch') scratchSetup(ov, roll, () => setTimeout(() => { navigator.vibrate?.(15); paint(); }, 350), () => v.prize);
+  else go.onclick = async () => {
     go.disabled = true;
     ov.querySelector('.dice-sub').textContent = DICE.rolling;
-    die.classList.add('rolling');
     navigator.vibrate?.([20, 60, 20, 60, 30]);
+    if (kind === 'dice') ov.querySelector('.die').classList.add('rolling');
     const t0 = Date.now();
-    try {
-      if (legacy) v.n = v.legacyN;
-      else { const r = await sb.rpc('dice_roll', { p_game: m.game.g }); if (r.error) throw r.error; Object.assign(v, r.data); }
-    } catch (e) {
-      die.classList.remove('rolling'); go.disabled = false;
-      ov.querySelector('.dice-sub').textContent = DICE.invite;
-      return note('Il dado non è partito: ' + errIt(e));
+    try { await roll(); } catch (e) {
+      ov.querySelector('.die')?.classList.remove('rolling'); go.disabled = false;
+      ov.querySelector('.dice-sub').textContent = K.cta;
+      return note('Non è partito: ' + errIt(e));
     }
-    await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
-    die.classList.remove('rolling'); die.dataset.n = v.n;
-    setTimeout(() => { navigator.vibrate?.(15); paint(); }, 450);
+    if (kind === 'dice') {
+      await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
+      const d = ov.querySelector('.die'); d.classList.remove('rolling'); d.dataset.n = v.n;
+      setTimeout(() => { navigator.vibrate?.(15); paint(); }, 450);
+    } else {
+      const w = ov.querySelector('.wheel-svg');
+      w.style.transition = 'transform 4s cubic-bezier(.12,.6,.12,1)';
+      w.style.transform = `rotate(${wheelAngle(v.n, count, 6)}deg)`;
+      setTimeout(() => { navigator.vibrate?.(15); paint(); }, 4200);
+    }
   };
   const answer = async (act, btn) => {
     btn.disabled = true;
     try {
       await diceMsg({
-        body: '🎲 È uscito il ' + v.n + ': ' + v.prize + '. ' + (act === 'take' ? 'Lo ritiro.' : 'Lo lascio lì.'),
-        game: { k: 'dice', of: m.id, n: v.n, act, w: String(v.prize).slice(0, 90) }, reply_to: m.id,
+        body: K.emoji + ' ' + K.out(v.n) + ': ' + v.prize + '. ' + (act === 'take' ? 'Lo ritiro.' : 'Lo lascio lì.'),
+        game: { k: kind, of: m.id, n: v.n, act, w: String(v.prize).slice(0, 90) }, reply_to: m.id,
       });
       ov.querySelector('.dice-acts').hidden = true;
       const p = ov.querySelector('.dice-msg');
@@ -6417,6 +6479,395 @@ async function diceOpen(m) {
   };
   ov.querySelector('.dice-take').onclick = e => answer('take', e.target);
   ov.querySelector('.dice-leave').onclick = e => answer('left', e.target);
+}
+// gratta e vinci: si sceglie una casella e la si gratta col dito; le altre restano coperte per sempre
+function scratchSetup(ov, roll, done, prize) {
+  let chosen = null, rolled = false, finished = false;
+  ov.querySelectorAll('.scr-cell').forEach(cell => {
+    const cv = cell.querySelector('canvas');
+    const ctx = cv.getContext('2d');
+    const fit = () => {
+      const r = cell.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const g = ctx.createLinearGradient(0, 0, r.width, r.height);
+      g.addColorStop(0, '#cfc6b8'); g.addColorStop(0.5, '#efe7da'); g.addColorStop(1, '#bdb3a4');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, r.width, r.height);
+      ctx.fillStyle = 'rgba(26,20,18,.35)';
+      ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('GRATTA', r.width / 2, r.height / 2 + 4);
+    };
+    requestAnimationFrame(fit);
+    let down = false, last = null;
+    // tratti continui fra un punto e l'altro, come una moneta che gratta
+    const scratch = e => {
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = 34; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(last ? last[0] : x, last ? last[1] : y); ctx.lineTo(x + 0.01, y); ctx.stroke();
+      last = [x, y];
+    };
+    const check = () => {
+      if (finished || !rolled) return;
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let clear = 0;
+      for (let k = 3; k < d.length; k += 16) if (d[k] < 40) clear++;
+      if (clear / (d.length / 16) > 0.45) {
+        finished = true;
+        cv.style.transition = 'opacity .35s'; cv.style.opacity = 0;
+        cell.classList.add('open');
+        done();
+      }
+    };
+    cv.addEventListener('pointerdown', async e => {
+      if (finished || (chosen && chosen !== cell)) return;
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+      down = true;
+      if (!chosen) {
+        chosen = cell;
+        ov.querySelectorAll('.scr-cell').forEach(c => c.classList.toggle('off', c !== cell));
+        ov.querySelector('.dice-sub').textContent = 'Continua a grattare…';
+        try { await roll(); rolled = true; cell.querySelector('b').textContent = prize(); }
+        catch (err) { chosen = null; ov.querySelectorAll('.scr-cell').forEach(c => c.classList.remove('off')); return note('Non è partito: ' + errIt(err)); }
+      }
+      scratch(e);
+    });
+    cv.addEventListener('pointermove', e => { if (down && chosen === cell) { e.preventDefault(); scratch(e); if (rolled && Math.random() < 0.08) check(); } });
+    ['pointerup', 'pointercancel'].forEach(n => cv.addEventListener(n, () => { down = false; last = null; check(); }));
+    cv.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  });
+}
+
+/* ---- Sì · no · forse. Chi lo avvia riceve dieci idee pescate a caso (senza ripetere quelle già uscite);
+   rispondete in segreto (tabella yn_rounds) e alla fine si vedono solo le idee dove avete detto sì
+   tutti e due. Le idee sono qui sotto, si possono cambiare o aggiungere. */
+const YN = [
+"Una doccia insieme, a luci spente",
+"Un bagno caldo con le candele",
+"Bendarti gli occhi e guidarti solo con la voce",
+"Un massaggio con l'olio caldo, dalla schiena in giù",
+"Spogliarci a vicenda, lentissimamente",
+"Una serata in cui decidi tutto tu",
+"Una serata in cui decido tutto io",
+"Fare colazione a letto, nudi",
+"Dormire abbracciati senza niente addosso",
+"Un bacio lunghissimo, senza mani",
+"Un weekend senza vestiti in casa",
+"Lasciarti un biglietto piccante in tasca",
+"Leggerti all'orecchio un racconto erotico",
+"Scriverci una fantasia a testa e scambiarcela",
+"Un selfie insieme subito dopo",
+"Ballare un lento in salotto, sempre più vicini",
+"Uno spogliarello solo per te",
+"Uno spogliarello solo per me",
+"Legarti i polsi con una cravatta",
+"Farti aspettare, vestita, per un'ora intera",
+"Mangiare qualcosa dal tuo corpo",
+"Panna montata, e non sul dolce",
+"Ghiaccio sulla pelle, lentamente",
+"Una piuma, e tu fermo",
+"Fare l'amore davanti a uno specchio",
+"Guardarci negli occhi tutto il tempo",
+"Farlo senza fare rumore",
+"Farlo facendo tutto il rumore che vogliamo",
+"Una notte in un hotel solo per noi",
+"Una camera d'albergo con la vasca",
+"Un picnic in un posto isolato",
+"Fare l'amore all'aperto, dove nessuno può vederci",
+"In macchina, in un posto appartato",
+"Sul divano, con un film che nessuno guarda",
+"Sul tavolo della cucina",
+"Contro la porta, appena entrati",
+"Al buio completo",
+"Con la luce accesa, tutta",
+"Mandarci foto audaci durante la giornata",
+"Un vocale sussurrato a metà mattina",
+"Un messaggio che arriva mentre sei al lavoro e ti fa arrossire",
+"Indossare qualcosa di nuovo solo per stasera",
+"Scegliere io cosa indossi sotto",
+"Scegliere tu cosa indosso sotto",
+"Uscire senza niente sotto",
+"Una cena in cui ci tocchiamo sotto il tavolo",
+"Un gioco di ruolo: due sconosciuti al bar",
+"Un gioco di ruolo: il capo e la nuova assistente",
+"Un gioco di ruolo: il massaggiatore e la cliente",
+"Fingere di non conoscerci per tutta una serata",
+"Farti un massaggio ai piedi",
+"Baciarti ogni centimetro della schiena",
+"Un bacio dietro l'orecchio, a tradimento",
+"Morderti piano il collo",
+"Lasciarti un segno dove nessuno lo vede",
+"Un pomeriggio intero a letto, senza telefono",
+"Svegliarti in un modo che non ti aspetti",
+"Fare l'amore appena svegli",
+"Fare l'amore prima di uscire, di fretta",
+"Una sveltina in un posto dove non dovremmo",
+"Un bagno di mezzanotte al lago o al mare",
+"Una notte in tenda sotto le stelle",
+"Dirti all'orecchio cosa ti farò, e poi farlo",
+"Raccontarci la prima volta che ci siamo desiderati",
+"Raccontarci un sogno erotico vero",
+"Guardare insieme qualcosa di spinto",
+"Leggere insieme un libro erotico, un capitolo a sera",
+"Fotografarci a vicenda, solo per noi",
+"Un video solo per noi, poi cancellato",
+"Mettere la musica e non fermarci finché non finisce la playlist",
+"Un gioco con il dado di SyncAgent, stasera",
+"Un obbligo a testa, scelto dall'altro",
+"Una parola d'ordine che significa \"adesso\"",
+"Un segnale segreto da usare in pubblico",
+"Toccarci senza baciarci per dieci minuti",
+"Baciarci senza toccarci per dieci minuti",
+"Le mani dietro la schiena: usi solo la bocca",
+"Lasciarti guidare la mia mano",
+"Farti vedere come mi piace",
+"Dirti esattamente come mi piace, con le parole",
+"Una sera in cui non si dice mai di no (con una parola di sicurezza)",
+"Usare una parola di sicurezza per giocare più forte",
+"Provare qualcosa di nuovo che non abbiamo mai fatto",
+"Un giocattolo nuovo, scelto insieme",
+"Scegliere insieme della lingerie",
+"Farti un regalo che si apre solo in camera",
+"Un bagno di schiuma con lo spumante",
+"Un brindisi, poi il resto",
+"Imboccarti con le fragole",
+"Il cioccolato fuso e un pennello",
+"Farti un massaggio tantrico, senza fretta",
+"Respirare insieme prima di toccarci",
+"Un'ora di coccole senza arrivare a niente",
+"Lasciarti in sospeso fino a domani",
+"Una promessa per stasera, scritta stamattina",
+"Un'agenda segreta: un appuntamento solo nostro alla settimana",
+"Fare l'amore sotto la pioggia",
+"Un ballo sensuale con una canzone scelta da te",
+"Una canzone che diventa \"la nostra\" per quello",
+"Un tatuaggio temporaneo dove lo sappiamo solo noi",
+"Scriverti qualcosa sulla pelle con il rossetto",
+"Un rossetto che lascia il segno, apposta",
+"Fingere di essere in luna di miele per un giorno",
+"Un viaggio di una notte, deciso all'ultimo",
+"Una stanza con il camino",
+"Davanti al camino, su una coperta",
+"Spogliarci giocando a carte",
+"Un gioco della bottiglia in due",
+"Un quiz: per ogni risposta sbagliata, un vestito in meno",
+"Toglierti un vestito per ogni complimento che ti faccio",
+"Farti un complimento audace al giorno per una settimana",
+"Dirti cosa mi è piaciuto di più l'ultima volta",
+"Rifare esattamente l'ultima volta",
+"Ricreare il nostro primo bacio",
+"Rivederci \"per la prima volta\" in un locale",
+"Un appuntamento al buio, ma con noi",
+"Farti trovare già pronta quando arrivi",
+"Farti trovare già pronto quando arrivo",
+"Una camicia mia, e niente altro",
+"Le calze, e niente altro",
+"I tacchi, e niente altro",
+"Una cravatta, e niente altro",
+"Spegnere tutto e accendere solo una candela",
+"Una lampada rossa per una sera",
+"Un profumo nuovo che usiamo solo in quei momenti",
+"Un massaggio a quattro mani… con le mie due e la tua voce che guida",
+"Dirti di stare fermo, e vedere quanto resisti",
+"Dirti di stare ferma, e vedere quanto resisti",
+"Lasciare a te il controllo per una notte intera",
+"Prendere io il controllo per una notte intera",
+"Un gioco di sguardi a cena, senza parlare",
+"Un messaggio con una sola parola, e capire tutto",
+"Farlo in silenzio mentre c'è gente nell'altra stanza",
+"Un bacio rubato in ascensore",
+"Un bacio rubato in un camerino",
+"Provare vestiti insieme nello stesso camerino",
+"Una passeggiata notturna mano nella mano, poi di corsa a casa",
+"Una lettera d'amore molto poco romantica",
+"Una lettera d'amore molto romantica",
+"Dirti tre cose che ti farei adesso, in un vocale",
+"Ascoltare insieme i nostri respiri",
+"Un massaggio alla testa, lento",
+"Lavarti i capelli",
+"Asciugarti dopo la doccia, ogni centimetro",
+"Metterti la crema, ogni centimetro",
+"Una sauna in due",
+"Una spa per coppie",
+"Un idromassaggio, e chiudere la porta",
+"Fare il bagno al mare di notte",
+"Prendere il sole in un posto dove nessuno ci vede",
+"Una mattina intera a letto con la colazione",
+"Un'ora in cui tu puoi chiedermi qualsiasi cosa",
+"Un'ora in cui io posso chiederti qualsiasi cosa",
+"Raccontarci la fantasia che non abbiamo mai detto",
+"Realizzare una piccola fantasia dell'altro",
+"Scegliere a caso una fantasia da un barattolo",
+"Un barattolo di bigliettini piccanti da pescare ogni venerdì",
+"Farti un servizio fotografico elegante e audace",
+"Una foto artistica in bianco e nero, solo per noi",
+"Fotografarti mentre dormi, coperta solo da un lenzuolo",
+"Un ritratto dei tuoi dettagli preferiti",
+"Dirti la parte di te che preferisco",
+"Dirti la parte di me che vorrei che toccassi di più",
+"Insegnarci a vicenda un bacio nuovo",
+"Un bacio sulla pancia che scende piano",
+"Un bacio dalle caviglie in su",
+"Fare l'amore lentissimamente, per sfida",
+"Arrivare insieme, per sfida",
+"Non arrivare finché l'altro non lo dice",
+"Un timer: dieci minuti a testa per fare quello che vuoi",
+"Una notte a turni: un'ora tu, un'ora io",
+"Svegliarci alle tre di notte apposta",
+"Una notte senza dormire",
+"Un pomeriggio di pioggia, il piumone e noi",
+"Un viaggio in treno, una coperta sulle gambe",
+"Un cinema mezzo vuoto, l'ultima fila",
+"Un concerto, stretti in mezzo alla folla",
+"Un ballo appiccicato in discoteca",
+"Un vestito corto e uno sguardo per tutta la sera",
+"Dirti in pubblico una frase che capiamo solo noi",
+"Un gioco di mani sotto la coperta sul divano, con un film acceso",
+"Un massaggio che diventa altro",
+"Fare finta di litigare, per fare pace",
+"Fare pace in un modo memorabile",
+"Una sera dedicata solo al tuo piacere",
+"Una sera dedicata solo al mio piacere",
+"Una lista di \"mai provato\" da spuntare insieme",
+"Un posto nuovo della casa, ogni settimana",
+"Sul pavimento, perché il letto è troppo lontano",
+"Sulla lavatrice, durante la centrifuga",
+"Al buio con solo le mani",
+"Con una mascherina sugli occhi a testa",
+"Le cuffie, una playlist, e niente parole",
+"Ripetere la cosa che ti è piaciuta di più finché non mi fermi",
+"Farti un elenco di cosa voglio stasera",
+"Un appuntamento a sorpresa con un dress code segreto",
+"Un codice colore: verde vai, giallo piano, rosso stop",
+"Un gioco con il ghiaccio e il caldo del respiro",
+"Un olio che scalda",
+"Una candela da massaggio",
+"Un pennello morbido e tanta pazienza",
+"Una corda morbida e un nodo semplice",
+"Una sciarpa di seta sugli occhi",
+"Le manette di peluche, per ridere e poi no",
+"Dirti \"no\" per finta, e farti insistere con dolcezza",
+"Un gioco di potere con una parola di sicurezza chiara",
+"Una sera da principessa: tutto quello che chiedo",
+"Una sera da re: tutto quello che chiedi",
+"Una giornata di messaggi sempre più espliciti, poi la sera",
+"Mandarti un indizio ogni ora di cosa ti aspetta",
+"Una caccia al tesoro in casa, con me alla fine",
+"Un bigliettino nel portafoglio che scopri al lavoro",
+"Un rossetto sullo specchio del bagno",
+"Un vocale che ascolti solo con le cuffie",
+"Una foto che si vede una volta sola",
+"Una foto da indovinare, ingrandita",
+"Un premio se indovini cosa indosso",
+"Una scommessa: chi perde fa un massaggio",
+"Una scommessa: chi perde esegue un desiderio",
+"Un'intera serata a parlare solo di noi due",
+"Raccontarci cosa ci ha fatti innamorare",
+"Dirci cosa ci fa ancora impazzire dell'altro",
+"Rifare una notte che ricordiamo tutti e due",
+"Tornare nel posto del primo appuntamento",
+"Un bacio dove ci siamo baciati la prima volta",
+"Scrivere insieme la nostra notte perfetta, e farla",
+"Un anniversario inventato, solo per festeggiare",
+"Una festa per due, con dress code elegante",
+"Un vestito elegante e niente sotto",
+"Un abito da sera da togliere con calma",
+"Togliermi gli occhiali e baciarmi",
+"Toglierti l'orologio: stasera il tempo non esiste",
+"Spegnere i telefoni per tutta la notte",
+"Una notte di SyncAgent su OFF, solo noi",
+"Una mattina lenta: caffè, baci, nient'altro da fare",
+"Un pisolino abbracciati che diventa altro",
+"Un massaggio alle mani, guardandoci negli occhi",
+"Una carezza lunga quanto una canzone",
+"Contare i nei, con le labbra",
+"Trovare un posto nuovo che ti fa venire i brividi",
+"Scoprire un punto che non sapevamo",
+"Ricominciare da capo, come se fosse la prima volta"
+];
+const ynInvite = m => m?.game?.k === 'yesno' && !m.game.of;
+const ynDone = id => [...state.messages.values()].filter(x => x.game?.k === 'yesno' && x.game.of === id && x.game.act === 'done' && !isExpired(x));
+function ynCard(m) {
+  const c = document.createElement('div');
+  c.className = 'dice-card';
+  c.setAttribute('role', 'button');
+  c.innerHTML = '<b>✅ Sì · no · forse</b><span></span>';
+  c.onclick = () => { const cur = state.messages.get(m.id); if (cur) ynOpen(cur); };
+  return c;
+}
+function ynCardPaint(el, m) {
+  const c = el.querySelector('.dice-card');
+  if (!c) return;
+  const d = ynDone(m.id), me = d.some(isMine), other = d.some(x => !isMine(x));
+  c.querySelector('span').textContent = me && other ? 'Avete risposto tutti e due · tocca per vedere i sì in comune'
+    : me ? 'Hai risposto · aspetta l\'altra metà' : other ? 'L\'altra metà ha risposto · tocca a te' : 'Dieci idee: rispondi in segreto';
+}
+function ynStart() {
+  pickMenu('Sì · no · forse: dieci idee pescate a caso. Rispondete in segreto: vedrete solo quelle dove avete detto sì tutti e due.', [
+    ['Comincia', async () => {
+      try {
+        await ensureAuth();
+        const { data: used, error: e1 } = await sb.rpc('yn_used', { p_brain: state.brain.id });
+        if (e1) throw e1;
+        const seen = new Set(used || []);
+        let pool = YN.map((_, k) => k).filter(k => !seen.has(k));
+        if (pool.length < 10) pool = YN.map((_, k) => k);
+        for (let k = pool.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pool[k], pool[j]] = [pool[j], pool[k]]; }
+        const items = pool.slice(0, 10);
+        const { data: r, error } = await sb.rpc('yn_create', { p_brain: state.brain.id, p_items: items });
+        if (error) throw error;
+        const msg = await diceMsg({ body: '✅ Sì · no · forse: dieci idee, rispondi in segreto.', game: { k: 'yesno', r } });
+        ynOpen(msg);
+      } catch (err) { console.error(err); note('Non riuscito: ' + errIt(err)); }
+    }],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+async function ynOpen(m) {
+  input.blur();
+  let v;
+  try { const r = await sb.rpc('yn_view', { p_round: m.game.r }); if (r.error) throw r.error; v = r.data; }
+  catch (e) { return note('Giro non disponibile: ' + errIt(e)); }
+  const ov = diceOv();
+  const close = () => { ov.hidden = true; ov.innerHTML = ''; };
+  const items = v.items || [];
+  const shell = inner => {
+    ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in yn">${inner}</div>`;
+    ov.querySelector('.dice-x').onclick = close;
+    ov.hidden = false;
+  };
+  if (v.mine) {
+    if (v.match) {
+      shell(`<h2>✅ Sì in comune</h2><p class="dice-sub"></p><ol class="dice-list yn-match"></ol>`);
+      ov.querySelector('.dice-sub').textContent = v.match.length ? 'Avete detto sì tutti e due a:' : 'Nessun sì in comune, stavolta. Al prossimo giro.';
+      ov.querySelector('.yn-match').innerHTML = v.match.map(() => '<li class="won"><span>✓</span><b></b></li>').join('');
+      ov.querySelectorAll('.yn-match b').forEach((b, k) => { b.textContent = YN[v.match[k]] || '—'; });
+    } else shell('<h2>✅ Sì · no · forse</h2><p class="dice-sub">Hai già risposto. Quando risponde anche l\'altra metà, qui trovi i sì in comune.</p>');
+    return;
+  }
+  const ans = [];
+  let k = 0;
+  const step = () => {
+    if (k >= items.length) return finish();
+    shell(`<p class="dice-sub yn-prog">${k + 1} di ${items.length}</p><div class="yn-card"><b></b></div>
+      <div class="yn-btns"><button data-a="s" class="s">Sì</button><button data-a="f" class="f">Forse</button><button data-a="n" class="n">No</button></div>
+      <p class="dice-note">Nessuno vedrà i tuoi no e i tuoi forse.</p>`);
+    ov.querySelector('.yn-card b').textContent = YN[items[k]] || '—';
+    ov.querySelectorAll('.yn-btns button').forEach(b => b.onclick = () => { ans.push(b.dataset.a); k++; navigator.vibrate?.(8); step(); });
+  };
+  const finish = async () => {
+    shell('<h2>✅ Fatto</h2><p class="dice-sub">Mando le risposte…</p>');
+    try {
+      const { error } = await sb.rpc('yn_answer', { p_round: m.game.r, p_ans: ans });
+      if (error) throw error;
+      const after = (await sb.rpc('yn_view', { p_round: m.game.r })).data || {};
+      await diceMsg({ body: after.match ? '✅ Abbiamo risposto tutti e due: tocca il giro per vedere i sì in comune.' : '✅ Ho risposto. Tocca a te.', game: { k: 'yesno', of: m.id, act: 'done' }, reply_to: m.id });
+      close();
+      ynOpen(m);
+    } catch (err) { console.error(err); note('Non riuscito: ' + errIt(err)); close(); }
+  };
+  step();
 }
 
 boot();
