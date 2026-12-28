@@ -860,7 +860,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .dice-cardx .back{background:repeating-linear-gradient(45deg,#2a1d14 0 12px,#33241a 12px 24px);border:1px solid rgba(224,164,88,.5);color:#e0a458;font-size:18px;font-weight:600;letter-spacing:.04em}
 .dice-cardx .front{transform:rotateY(180deg);background:#1a1412;border:1px solid #e0a458}
 .dice-cardx .front em{font-style:normal;font-size:13px;color:rgba(243,230,214,.6)}
-.dice-cardx .front b{font-size:26px;color:#e0a458;line-height:1.15}
+.dice-cardx .front b{font-size:23px;color:#e0a458;line-height:1.2;overflow-wrap:anywhere}
 .dice-cardx .front span{font-size:15px;line-height:1.4;color:#f3e6d6}
 .dice-acts{display:flex;flex-direction:column;gap:10px;width:100%;max-width:280px}
 .dice-acts[hidden]{display:none}
