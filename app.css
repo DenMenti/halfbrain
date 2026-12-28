@@ -899,4 +899,30 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .dice-askacts[hidden]{display:none}
 .dice-askacts button{font:inherit;font-size:14px;font-weight:600;padding:8px 16px;border-radius:12px;background:#e0a458;color:#1a1412}
 .dice-askacts .no{background:rgba(255,255,255,.1);color:inherit}
+/* Games: ruota, gratta e vinci, sì · no · forse */
+.dice-stage{width:100%;display:flex;justify-content:center}
+.dice-stage[hidden]{display:none}
+.dice-count{display:flex;gap:8px;justify-content:center}
+.dice-count button{font:inherit;font-size:13px;color:#e0a458;border:1px solid rgba(224,164,88,.4);border-radius:12px;padding:7px 12px;background:transparent}
+.dice-count button:disabled{opacity:.35}
+.wheel{position:relative;width:250px;height:250px;margin:6px 0}
+.wheel-svg{width:100%;height:100%;display:block;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45))}
+.wheel-pin{position:absolute;top:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:22px solid #f3e6d6;z-index:2;filter:drop-shadow(0 2px 2px rgba(0,0,0,.5))}
+.scr{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;max-width:330px;margin:6px 0}
+.scr-cell{position:relative;aspect-ratio:1;border-radius:14px;background:#1a1412;border:1px solid rgba(224,164,88,.5);overflow:hidden;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;transition:opacity .3s}
+.scr-cell b{font-size:13px;line-height:1.25;color:#e0a458}
+.scr-cell canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer}
+.scr-cell .scr-n{position:absolute;top:5px;left:8px;font-size:11px;font-weight:700;color:rgba(26,20,18,.55);pointer-events:none;z-index:2}
+.scr-cell.off{opacity:.25}
+.scr-cell.open{border-color:#e0a458;box-shadow:0 0 0 2px rgba(224,164,88,.35)}
+.yn{gap:16px}
+.yn-prog{font-size:13px;letter-spacing:.04em}
+.yn-card{width:100%;max-width:330px;min-height:150px;display:flex;align-items:center;justify-content:center;padding:22px;border-radius:20px;background:#1a1412;border:1px solid rgba(224,164,88,.45);animation:rise .2s ease-out}
+.yn-card b{font-size:21px;line-height:1.35;font-weight:600;color:#f3e6d6}
+.yn-btns{display:flex;gap:10px;width:100%;max-width:330px}
+.yn-btns button{flex:1;font:inherit;font-weight:700;font-size:16px;padding:15px 0;border-radius:16px}
+.yn-btns .s{background:#e0a458;color:#1a1412}
+.yn-btns .f{background:rgba(224,164,88,.18);color:#e0a458}
+.yn-btns .n{background:rgba(255,255,255,.08);color:#f3e6d6}
+.yn-match li span{background:#e0a458;color:#1a1412}
 
