@@ -216,6 +216,15 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="lock-err" id="lock-err"></div>
 </div>
 
+<div class="avt" id="avt" hidden>
+  <video id="avt-v" playsinline muted autoplay></video>
+  <div class="avt-top"><b>Prova microfono e video</b><span id="avt-st">Parla: la barra deve muoversi</span></div>
+  <div class="avt-bot">
+    <div class="avt-mic"><span>Microfono</span><div class="avt-lvl"><i id="avt-lvl"></i></div></div>
+    <div class="avt-btns"><button id="avt-flip">Gira</button><button class="avt-x" id="avt-x">Chiudi</button></div>
+  </div>
+</div>
+
 <div class="call" id="call" hidden>
   <video id="call-remote" playsinline autoplay></video>
   <video id="call-local" playsinline autoplay muted hidden></video>
@@ -5008,12 +5017,6 @@ async function callMedia(video, facing = 'user') {
     video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
   });
 }
-// per rispondere: se la fotocamera non va si prova solo l'audio, se nemmeno il microfono va si risponde lo stesso, solo in ascolto
-async function callMediaSafe(video) {
-  if (video) { try { return await callMedia(true); } catch (e) { console.warn(e); } }
-  try { const s = await callMedia(false); if (video) note('Fotocamera non disponibile: rispondo solo in audio'); return s; }
-  catch (e) { console.warn(e); callPermHelp('Rispondo solo in ascolto, senza microfono', e); return new MediaStream(); }
-}
 // spiegazione che resta a schermo (le note spariscono dopo 2 secondi)
 function callPermHelp(what, e) {
   if (e?.name !== 'NotAllowedError') return note(what + ': ' + callMediaErr(e));
@@ -5030,6 +5033,7 @@ function callNotifClear() {
 
 // ---- interfaccia
 function callUi(mode, text) {
+  if (mode !== 'off' && !$('#avt').hidden) avtClose();
   const box = $('#call');
   box.hidden = mode === 'off';
   box.dataset.mode = mode;
@@ -5162,7 +5166,8 @@ async function callAnswer(video) {
   const row = call.incoming;
   if (!row) return;
   callBuzz(false);
-  call.local = await callMediaSafe(video);
+  try { call.local = await callMedia(video); }
+  catch (e) { return callPermHelp('Non riesco a rispondere', e); }
   const { data, error } = await sb.from('calls').update({ state: 'answered', answered_at: new Date().toISOString() })
     .eq('id', row.id).eq('state', 'ringing').select().maybeSingle();
   if (error || !data) { call.local.getTracks().forEach(t => t.stop()); call.local = null; callGone(row.id); return note('La chiamata è già chiusa'); }
@@ -5282,20 +5287,64 @@ async function callCheck() {
 // ---- comandi
 $('#b-call').onclick = e => { e.stopPropagation(); callStart(false); };
 $('#b-vcall').onclick = e => { e.stopPropagation(); callStart(true); };
-$('#b-avtest').onclick = async e => {
-  e.stopPropagation();
+// ---- prova di microfono e videocamera: uno specchio, per vedere se si è presentabili
+const avt = { st: null, ac: null, raf: 0, facing: 'user' };
+async function avtOpen() {
   $('#menu').hidden = true;
   if (callOn()) return note('C\'è una chiamata in corso');
-  try {
-    const st = await callMedia(true);
-    const ok = [st.getAudioTracks().length ? 'microfono' : '', st.getVideoTracks().length ? 'videocamera' : ''].filter(Boolean).join(' e ');
-    st.getTracks().forEach(t => t.stop());
-    note(ok ? ok[0].toUpperCase() + ok.slice(1) + ' funzionano ✓' : 'Nessun dispositivo trovato');
-  } catch (err) {
-    try { const st = await callMedia(false); st.getTracks().forEach(t => t.stop()); callPermHelp('Microfono ok ✓ · videocamera', err); }
-    catch (err2) { callPermHelp('Microfono e videocamera', err2); }
+  $('#avt').hidden = false;
+  $('#avt-st').textContent = 'Chiedo il permesso…';
+  await avtStart();
+}
+async function avtStart() {
+  avtStop(true);
+  let st;
+  try { st = await callMedia(true, avt.facing); }
+  catch (err) {
+    try { st = await callMedia(false); }
+    catch (err2) { avtClose(); return callPermHelp('Microfono e videocamera', err2); }
+    $('#avt-st').textContent = 'Videocamera: ' + callMediaErr(err);
+    if (err?.name === 'NotAllowedError') callPermHelp('Microfono ok ✓ · videocamera', err);
   }
-};
+  if ($('#avt').hidden) { st.getTracks().forEach(t => t.stop()); return; }
+  avt.st = st;
+  const v = $('#avt-v');
+  v.srcObject = st;
+  v.classList.toggle('mirror', avt.facing === 'user');
+  v.hidden = !st.getVideoTracks().length;
+  v.play().catch(() => {});
+  if (st.getVideoTracks().length) $('#avt-st').textContent = 'Parla: la barra deve muoversi';
+  // livello del microfono
+  try {
+    avt.ac = new (window.AudioContext || window.webkitAudioContext)();
+    const an = avt.ac.createAnalyser();
+    an.fftSize = 512;
+    avt.ac.createMediaStreamSource(st).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    const draw = () => {
+      an.getByteTimeDomainData(buf);
+      let m = 0;
+      for (const x of buf) m = Math.max(m, Math.abs(x - 128));
+      $('#avt-lvl').style.width = Math.min(100, Math.round(m / 128 * 260)) + '%';
+      avt.raf = requestAnimationFrame(draw);
+    };
+    draw();
+  } catch (e) { console.warn(e); }
+}
+function avtStop(keepUi) {
+  cancelAnimationFrame(avt.raf);
+  avt.st?.getTracks().forEach(t => t.stop());
+  avt.st = null;
+  avt.ac?.close().catch(() => {});
+  avt.ac = null;
+  $('#avt-lvl').style.width = '0%';
+  if (!keepUi) $('#avt-v').srcObject = null;
+}
+function avtClose() { avtStop(); $('#avt').hidden = true; }
+$('#b-avtest').onclick = e => { e.stopPropagation(); avtOpen(); };
+$('#avt-x').onclick = () => avtClose();
+$('#avt-flip').onclick = () => { avt.facing = avt.facing === 'user' ? 'environment' : 'user'; avtStart(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden && !$('#avt').hidden) avtClose(); });
 $('#call-yes-a').onclick = () => callAnswer(false);
 $('#call-yes-v').onclick = () => callAnswer(true);
 $('#call-no').onclick = () => callDecline();
