@@ -6285,6 +6285,7 @@ $('#b-dice').onclick = e => {
     ['🎡 Ruota', () => diceSend('wheel')],
     ['✅ Sì · no · forse', () => ynStart()],
     ['🥃 Serata · giochi da bere', () => serataOpen()],
+    ['ℹ️ Come si gioca', () => gamesInfo()],
     ['Annulla', null, 'dim'],
   ]);
 };
@@ -6298,21 +6299,41 @@ function diceSend(kind) {
       <h2>${K.emoji} ${K.name}</h2>
       <p class="dice-sub">Titolo e tema</p>
       <textarea class="dice-theme" maxlength="120" rows="2" autocomplete="off"></textarea>
-      <p class="dice-sub">Cosa c'è in palio?</p>
+      <p class="dice-sub">Cosa c'è in palio? Con 📷 aggiungi una foto alla vincita: se chi gioca la vince e la ritira, gli arriva in chat come istantanea.</p>
       <div class="dice-rows"></div>
+      <input type="file" accept="image/*" class="pph-in" hidden>
       ${K.fixed ? '' : '<div class="dice-count"><button class="minus" type="button">− spicchio</button><button class="plus" type="button">+ spicchio</button></div>'}
       <label class="dice-switch"><input type="checkbox" class="dice-showall"><span></span><em>Mostra tutte le vincite dopo il lancio<small>Se è spento, chi gioca vede solo la sua e per le altre deve chiedertelo</small></em></label>
       <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
   const rowsBox = ov.querySelector('.dice-rows'), theme = ov.querySelector('.dice-theme');
   const rows = () => [...rowsBox.querySelectorAll('.pn')];
+  const ph = [], phIn = ov.querySelector('.pph-in');
+  let phAt = -1;
+  const phPaint = () => rowsBox.querySelectorAll('.pph').forEach((b, k) => {
+    if (b._url) { URL.revokeObjectURL(b._url); b._url = null; }
+    b.classList.toggle('has', !!ph[k]);
+    if (ph[k]) { b._url = URL.createObjectURL(ph[k]); b.style.backgroundImage = `url("${b._url}")`; } else b.style.backgroundImage = '';
+  });
+  phIn.onchange = () => { const f = phIn.files?.[0]; phIn.value = ''; if (f && phAt >= 0) { ph[phAt] = f; phPaint(); } };
   const draw = () => {
     const old = rows().map(x => x.value);
-    rowsBox.innerHTML = Array.from({ length: count }, (_, k) => `<div class="dice-row"><span class="dn">${k + 1}</span><input class="pn" maxlength="90" enterkeyhint="${k + 1 < count ? 'next' : 'done'}" autocomplete="off"></div>`).join('');
+    rowsBox.innerHTML = Array.from({ length: count }, (_, k) => `<div class="dice-row"><span class="dn">${k + 1}</span><input class="pn" maxlength="90" enterkeyhint="${k + 1 < count ? 'next' : 'done'}" autocomplete="off"><button type="button" class="pph" aria-label="Foto della vincita">📷</button></div>`).join('');
+    ph.length = Math.min(ph.length, count);
     rows().forEach((x, k) => {
       x.value = old[k] || '';
       x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const nx = rows()[k + 1]; if (nx) nx.focus(); else x.blur(); } });
     });
+    rowsBox.querySelectorAll('.pph').forEach((b, k) => b.onclick = () => {
+      phAt = k;
+      if (!ph[k]) return phIn.click();
+      pickMenu('Foto della vincita ' + (k + 1), [
+        ['Cambia foto', () => phIn.click()],
+        ['Togli foto', () => { ph[k] = null; phPaint(); }, 'danger'],
+        ['Annulla', null, 'dim'],
+      ]);
+    });
+    phPaint();
     const mi = ov.querySelector('.minus'), pl = ov.querySelector('.plus');
     if (mi) mi.disabled = count <= K.min;
     if (pl) pl.disabled = count >= K.max;
@@ -6333,12 +6354,54 @@ function diceSend(kind) {
       await ensureAuth();
       const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p, p_kind: kind, p_show: ov.querySelector('.dice-showall').checked });
       if (error) throw error;
+      if (ph.some(Boolean)) {
+        const paths = [];
+        for (let k = 0; k < count; k++) {
+          if (!ph[k]) { paths.push(''); continue; }
+          e.target.textContent = 'Carico le foto… ' + (k + 1) + '/' + count;
+          paths.push(await dicePutPhoto(ph[k]));
+        }
+        const r = await sb.rpc('dice_set_photos', { p_game: g, p_photos: paths, p_keys: paths.map(() => '') });
+        if (r.error) throw r.error;
+      }
       const tt = t || DICE.title;
       await diceMsg({ body: K.emoji + ' ' + tt + (/[.!?…]$/.test(tt) ? ' ' : '. ') + K.cta, game: t ? { k: kind, g, t } : { k: kind, g } });
       close();
-    } catch (err) { console.error(err); e.target.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
+    } catch (err) { console.error(err); e.target.disabled = false; e.target.textContent = 'Manda il gioco'; note('Invio non riuscito: ' + errIt(err)); }
   };
   setTimeout(() => theme.focus(), 50);
+}
+
+// foto delle vincite: rimpicciolite e caricate tra i file della coppia; a chi gioca non arriva il percorso.
+// Quando ritira una vincita con foto, il server la manda in chat come istantanea (dice_claim)
+async function diceShrink(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await loadImg(src);
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const b = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.86));
+    c.width = c.height = 0;
+    if (!b) throw new Error('Foto non leggibile');
+    return b;
+  } finally { URL.revokeObjectURL(src); }
+}
+async function dicePutPhoto(file) {
+  const path = `${state.brain.id}/${crypto.randomUUID()}-vincita.jpg`;
+  const { error } = await sb.storage.from('files').upload(path, await diceShrink(file), { contentType: 'image/jpeg' });
+  if (error) throw error;
+  return path;
+}
+// chi ha creato il gioco rivede le sue foto (finché la vincita non è stata ritirata e aperta)
+async function diceShowPhoto(path) {
+  try {
+    const url = await signedUrl(path);
+    if (!url) throw new Error('foto non trovata');
+    openViewer(url, null, false, { onClose: () => $('#viewer').classList.remove('top') });
+    $('#viewer').classList.add('top');
+  } catch (e) { console.error(e); note('Foto non disponibile: ' + errIt(e)); }
 }
 
 const DIE_HTML = `<div class="die" data-n="1"><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="face f${f}">${'<i></i>'.repeat(f)}</div>`).join('')}</div></div>`;
@@ -6373,6 +6436,13 @@ async function diceMineView(m) {
   ov.querySelector('h2').textContent = gk(m).emoji + ' ' + diceT(m);
   ov.querySelector('.dice-sub').textContent = v.n ? gk(m).out(v.n) + ': ' + v.prizes[v.n - 1] : 'Non ha ancora giocato';
   diceFillList(ov, v.prizes || []);
+  ov.querySelectorAll('.dice-list li').forEach((li, k) => {
+    if (!v.photos?.[k]) return;
+    const b = document.createElement('button');
+    b.className = 'dice-lph'; b.textContent = '📷'; b.setAttribute('aria-label', 'Foto della vincita ' + (k + 1));
+    b.onclick = () => diceShowPhoto(v.photos[k]);
+    li.append(b);
+  });
   ov.hidden = false;
   ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
 }
@@ -6420,6 +6490,7 @@ async function diceOpen(m) {
     ov.querySelector('.dice-prize em').textContent = K.out(v.n);
     ov.querySelector('.dice-prize b').textContent = v.prize;
     ov.querySelector('.dice-prize').hidden = false;
+    if (v.has_photo && !r) ov.querySelector('.dice-prize em').textContent += ' · c\'è una foto: se ritiri ti arriva come istantanea';
     ov.querySelector('.dice-acts').hidden = !!r && r.game.act !== 'left';
     ov.querySelector('.dice-leave').hidden = !!r;
     const box = ov.querySelector('.dice-reveal');
@@ -6482,7 +6553,15 @@ async function diceOpen(m) {
       const p = ov.querySelector('.dice-msg');
       p.textContent = act === 'take' ? DICE.take : DICE.leave;
       p.hidden = false;
-      if (!ov.querySelector('.dice-askbtn')) setTimeout(close, 2200);
+      if (act === 'take' && v.has_photo) {
+        ov.querySelector('.dice-prize em').textContent = K.out(v.n);
+        try {
+          const c = await sb.rpc('dice_claim', { p_game: m.game.g });
+          if (c.error) throw c.error;
+          p.textContent = DICE.take + ' La foto ti arriva in chat come istantanea.';
+        } catch (err) { console.error(err); note('Foto non arrivata: ' + errIt(err)); }
+      }
+      if (!ov.querySelector('.dice-askbtn')) setTimeout(close, act === 'take' && v.has_photo ? 3200 : 2200);
     } catch (err) { console.error(err); btn.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
   };
   ov.querySelector('.dice-take').onclick = e => answer('take', e.target);
@@ -7223,11 +7302,13 @@ function serHome() {
     <div class="dice-in ser-home">
       <h2>🥃 Serata</h2>
       <p class="dice-sub">Si gioca a distanza, ognuno sul suo telefono, in chiamata o in videochiamata. Scegli un gioco: all'altra metà arriva l'invito in chat. Sorsi piccoli: deve durare la serata, non il bicchiere.</p>
+      <button class="ser-info">ℹ️ Come si gioca</button>
       <label class="ser-me"><span>Il tuo nome</span><input maxlength="14" autocomplete="off" placeholder="come ti chiama l'altra metà"></label>
       ${live ? '<button class="ser-resume"></button>' : ''}
       <div class="ser-games"></div>
     </div>`;
   ov.querySelector('.dice-x').onclick = serClose;
+  ov.querySelector('.ser-info').onclick = () => gamesInfo('serata');
   const me = ov.querySelector('.ser-me input');
   me.value = serMyName();
   me.oninput = () => { try { localStorage.setItem(SER_ME_KEY, me.value.trim().slice(0, 14)); } catch {} };
@@ -7507,6 +7588,58 @@ function serRoom() {
       clearTimeout(ser.spinTimer);
       ser.spinTimer = setTimeout(() => { navigator.vibrate?.(15); if (ser.open && ser.sess?.state?.spin === st.spin) result(); }, 4200);
     } else result();
+  }
+}
+
+/* ---- Come si gioca: istruzioni e regole di tutti i giochi, da Games e dalla Serata */
+const GAMES_INFO = [
+  { id: 'premi', t: '🎲 Dado · 🎟️ Gratta e vinci · 🎡 Ruota', p: [
+    'Sono giochi a premi: uno dei due li prepara, l\'altra metà li gioca.',
+    'Chi crea il gioco scrive un titolo (facoltativo) e le vincite, una per riga: 6 per dado e gratta e vinci, da 4 a 12 per la ruota. Le vincite non viaggiano nel messaggio: restano sul server.',
+    'Con 📷 si allega una foto a una vincita. Chi gioca sa solo che c\'è una foto. Se la vince e la ritira, gli arriva in chat come istantanea: si apre una volta e con "Salva" finisce nei preferiti ★ dell\'archivio. Le foto delle altre vincite non le vede.',
+    'L\'interruttore "Mostra tutte le vincite dopo il lancio" decide cosa vede chi gioca. Acceso: dopo il lancio vede l\'elenco intero, con la sua vincita evidenziata (le foto delle altre no). Spento: vede solo la sua e per le altre deve chiedere; tu approvi o rifiuti dalla chat.',
+    'Il risultato lo decide il server, una volta sola: non si può rilanciare. Il dado rotola, la ruota gira, nel gratta e vinci si sceglie una casella e la si gratta col dito.',
+    'Dopo il risultato: "Ritiro il premio" oppure "Lo lascio lì". Lasciato lì resta disponibile e si può ritirare dopo. In chat arriva sempre cosa è uscito e cosa si è deciso.',
+    'Chi ha creato il gioco, toccando l\'invito, vede tutte le vincite e il risultato. I giochi si cancellano dopo 7 giorni.',
+  ] },
+  { id: 'yn', t: '✅ Sì · no · forse', p: [
+    'Si pescano a caso dieci idee piccanti, senza ripetere quelle già uscite.',
+    'Ognuno risponde in segreto, una carta alla volta: Sì, Forse o No.',
+    'Quando avete risposto tutti e due si vedono solo le idee dove avete detto sì entrambi. I no e i forse non li vede nessuno.',
+  ] },
+  { id: 'serata', t: '🥃 Serata · giochi da bere', p: [
+    'Si gioca a distanza, ognuno sul suo telefono, di solito in chiamata o in videochiamata. La partita è una sola e si aggiorna in tempo reale su tutti e due.',
+    'Scrivi il tuo nome, scegli un gioco e un mazzo: all\'altra metà arriva l\'invito in chat, lo tocca ed entra. Una nuova partita sostituisce quella in corso. Dalla partita si chiama con 📞 o 📹; durante la chiamata il pulsante "🥃 Serata" riporta al gioco e "((·)) Chiamata" torna alla chiamata.',
+    'In alto i sorsi di ognuno. Tocca il tuo nome se hai bevuto un sorso in più. Ogni 10 sorsi arriva un promemoria per l\'acqua: i sorsi sono piccoli, la serata deve durare.',
+    '🎡 Ruota dei sorsi: a turno si gira la ruota e si fa quello che esce. Se lo spicchio dice "un sorso" o "due sorsi", il pulsante li conta da solo.',
+    '🙊 Non ho mai: esce una frase. Chi l\'ha fatto tocca "L\'ho fatto" e beve un sorso. Poi chiunque passa alla carta dopo.',
+    '👉 Più probabile che…: ognuno indica in segreto chi dei due. Quando avete scelto tutti e due si vede il risultato: se non siete d\'accordo, bevete tutti e due.',
+    '🔥 Bevi o fai: a turno esce un pegno per chi tocca. O lo fa, o beve due sorsi.',
+    '🎯 Indovina o bevi: chi è di turno risponde ad alta voce a una domanda sull\'altra metà, che giudica. Se sbaglia beve un sorso; se indovina, l\'altra metà paga un pegno (o beve due sorsi).',
+    'Mazzi vostri: con la matita ✎ accanto a un gioco puoi personalizzare lo standard (ne fai una copia da modificare) o crearne uno da zero. Una carta per riga; la ruota vuole da 4 a 12 spicchi. I mazzi li vedete e li modificate tutti e due.',
+    'Regole di casa: si può sempre dire di no a un pegno, bevendo. E se uno dei due vuole rallentare, il sorso si fa con l\'acqua.',
+  ] },
+];
+function gamesInfo(open) {
+  input.blur();
+  const ov = diceOv(), back = open === 'serata';
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in g-info">
+      ${back ? '<button class="ser-backlink">‹ Serata</button>' : ''}
+      <h2>ℹ️ Come si gioca</h2>
+      <div class="g-info-list"></div>
+    </div>`;
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
+  if (back) ov.querySelector('.ser-backlink').onclick = () => serataOpen();
+  const box = ov.querySelector('.g-info-list');
+  for (const sct of GAMES_INFO) {
+    const d = document.createElement('details');
+    d.className = 'g-info-sec';
+    if (sct.id === open) d.open = true;
+    const sm = document.createElement('summary'); sm.textContent = sct.t; d.append(sm);
+    sct.p.forEach(t => { const q = document.createElement('p'); q.textContent = t; d.append(q); });
+    box.append(d);
   }
 }
 
