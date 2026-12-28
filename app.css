@@ -760,3 +760,20 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .cap-pick-tile img{width:100%;height:100%;object-fit:cover;display:block}
 .cap-pick-tile i{position:absolute;left:6px;bottom:4px;font-style:normal;color:#fff;font-size:13px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 .cap-pick-empty{grid-column:1/-1;padding:24px;text-align:center;color:var(--dim);font-size:14px}
+/* prova microfono e video: specchio */
+.avt{position:fixed;inset:0;z-index:96;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:space-between}
+.avt[hidden]{display:none}
+.avt video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.avt video.mirror{transform:scaleX(-1)}
+.avt video[hidden]{display:none}
+.avt-top,.avt-bot{position:relative;z-index:1;padding:calc(env(safe-area-inset-top) + 14px) 16px 14px;display:flex;flex-direction:column;gap:4px;
+  background:linear-gradient(rgba(0,0,0,.55),transparent)}
+.avt-top span{font-size:13px;color:rgba(255,255,255,.75)}
+.avt-bot{padding:24px 16px calc(env(safe-area-inset-bottom) + 16px);gap:14px;background:linear-gradient(transparent,rgba(0,0,0,.6))}
+.avt-mic{display:flex;align-items:center;gap:10px;font-size:13px;color:rgba(255,255,255,.8)}
+.avt-lvl{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.avt-lvl i{display:block;height:100%;width:0;background:#2f9e5b;transition:width .08s linear}
+.avt-btns{display:flex;gap:10px}
+.avt-btns button{flex:1;padding:15px 6px;border-radius:16px;font:inherit;font-size:14px;font-weight:600;color:#fff;background:rgba(255,255,255,.16);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.avt-btns .avt-x{background:var(--on);color:#111}
