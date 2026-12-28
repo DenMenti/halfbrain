@@ -281,6 +281,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-nudge">Ti penso</button>
     <button id="b-call">Chiama</button>
     <button id="b-vcall">Videochiama</button>
+    <button id="b-avtest">Prova microfono e video</button>
     <button id="b-cap">Time capsule</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
@@ -5007,7 +5008,18 @@ async function callMedia(video, facing = 'user') {
     video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
   });
 }
-const callMediaErr = e => e?.name === 'NotAllowedError' ? 'permesso negato (Impostazioni → app → Microfono/Fotocamera)'
+// per rispondere: se la fotocamera non va si prova solo l'audio, se nemmeno il microfono va si risponde lo stesso, solo in ascolto
+async function callMediaSafe(video) {
+  if (video) { try { return await callMedia(true); } catch (e) { console.warn(e); } }
+  try { const s = await callMedia(false); if (video) note('Fotocamera non disponibile: rispondo solo in audio'); return s; }
+  catch (e) { console.warn(e); callPermHelp('Rispondo solo in ascolto, senza microfono', e); return new MediaStream(); }
+}
+// spiegazione che resta a schermo (le note spariscono dopo 2 secondi)
+function callPermHelp(what, e) {
+  if (e?.name !== 'NotAllowedError') return note(what + ': ' + callMediaErr(e));
+  pickMenu(what + ': il telefono non ha dato il permesso. Su iPhone: Impostazioni → App → Safari → Fotocamera e Microfono su "Chiedi". Poi chiudi del tutto SyncAgent, riaprila e usa "Prova microfono e video": deve comparire la richiesta, tocca Consenti.', [['Ho capito', null]]);
+}
+const callMediaErr = e => e?.name === 'NotAllowedError' ? 'permesso negato'
   : e?.name === 'NotFoundError' ? 'nessun microfono o fotocamera' : (e?.message || 'errore');
 function callSig(payload) {
   state.channel?.send({ type: 'broadcast', event: 'call', payload: { ...payload, cid: call.id, dev: CALL_DEV, to: call.peer, side: state.side } });
@@ -5092,7 +5104,7 @@ async function callStart(video) {
   if (callOn()) return note('C\'è già una chiamata in corso');
   if (!state.brain?.half_b) return;
   try { call.local = await callMedia(video); }
-  catch (e) { return note('Chiamata non partita: ' + callMediaErr(e)); }
+  catch (e) { return callPermHelp('Chiamata non partita', e); }
   try {
     await ensureAuth();
     const { data, error } = await sb.from('calls').insert({ brain_id: state.brain.id, video }).select().single();
@@ -5150,8 +5162,7 @@ async function callAnswer(video) {
   const row = call.incoming;
   if (!row) return;
   callBuzz(false);
-  try { call.local = await callMedia(video); }
-  catch (e) { note('Non riesco a rispondere: ' + callMediaErr(e)); return; }
+  call.local = await callMediaSafe(video);
   const { data, error } = await sb.from('calls').update({ state: 'answered', answered_at: new Date().toISOString() })
     .eq('id', row.id).eq('state', 'ringing').select().maybeSingle();
   if (error || !data) { call.local.getTracks().forEach(t => t.stop()); call.local = null; callGone(row.id); return note('La chiamata è già chiusa'); }
@@ -5174,8 +5185,8 @@ async function callOnOffer(p) {
   call.local.getAudioTracks().forEach(t => pc.addTrack(t, call.local));
   const vt = pc.getTransceivers().find(t => t.receiver.track?.kind === 'video');
   if (vt) {
-    vt.direction = 'sendrecv';
     const v = call.local.getVideoTracks()[0];
+    vt.direction = v ? 'sendrecv' : 'recvonly';
     if (v) { await vt.sender.replaceTrack(v); vt.sender.setStreams?.(call.local); }
   }
   const ans = await pc.createAnswer();
@@ -5271,6 +5282,20 @@ async function callCheck() {
 // ---- comandi
 $('#b-call').onclick = e => { e.stopPropagation(); callStart(false); };
 $('#b-vcall').onclick = e => { e.stopPropagation(); callStart(true); };
+$('#b-avtest').onclick = async e => {
+  e.stopPropagation();
+  $('#menu').hidden = true;
+  if (callOn()) return note('C\'è una chiamata in corso');
+  try {
+    const st = await callMedia(true);
+    const ok = [st.getAudioTracks().length ? 'microfono' : '', st.getVideoTracks().length ? 'videocamera' : ''].filter(Boolean).join(' e ');
+    st.getTracks().forEach(t => t.stop());
+    note(ok ? ok[0].toUpperCase() + ok.slice(1) + ' funzionano ✓' : 'Nessun dispositivo trovato');
+  } catch (err) {
+    try { const st = await callMedia(false); st.getTracks().forEach(t => t.stop()); callPermHelp('Microfono ok ✓ · videocamera', err); }
+    catch (err2) { callPermHelp('Microfono e videocamera', err2); }
+  }
+};
 $('#call-yes-a').onclick = () => callAnswer(false);
 $('#call-yes-v').onclick = () => callAnswer(true);
 $('#call-no').onclick = () => callDecline();
