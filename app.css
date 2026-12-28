@@ -966,3 +966,14 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .ser-acts .alt{background:rgba(255,255,255,.08);color:#f3e6d6;border:1px solid transparent}
 .ser-acts .alt.sel{border-color:#e0a458;color:#e0a458;background:rgba(224,164,88,.14)}
 .ser-acts button:disabled{opacity:.5}
+.ser-me{display:flex;flex-direction:column;gap:6px;width:100%;font-size:13px;color:rgba(243,230,214,.6)}
+.ser-me input{font:inherit;font-size:16px;text-align:center;color:#f3e6d6;background:rgba(255,255,255,.06);border:1px solid rgba(224,164,88,.3);border-radius:12px;padding:10px;outline:none}
+.ser-me input:focus{border-color:#e0a458}
+.ser-resume{width:100%;font:inherit;font-size:15px;font-weight:600;padding:13px 14px;border-radius:16px;background:#e0a458;color:#1a1412}
+.ser-head{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px;padding-right:44px}
+.ser-callbar{display:flex;align-items:center;gap:6px}
+.ser-callbar button{font:inherit;font-size:13px;padding:7px 10px;border-radius:12px;background:rgba(255,255,255,.08);color:#f3e6d6}
+.ser-pip{width:64px;height:86px;object-fit:cover;border-radius:12px;background:#000;border:1px solid rgba(224,164,88,.5)}
+.ser-top .theirs{flex:1;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:600;padding:10px 6px;border-radius:14px;background:rgba(255,255,255,.04);color:rgba(243,230,214,.75)}
+.ser-top .mine{border-color:rgba(224,164,88,.5)}
+.ser-wait{margin:0;font-size:15px;line-height:1.4;color:rgba(243,230,214,.7);min-height:1.4em}
