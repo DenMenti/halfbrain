@@ -925,4 +925,12 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .yn-btns .f{background:rgba(224,164,88,.18);color:#e0a458}
 .yn-btns .n{background:rgba(255,255,255,.08);color:#f3e6d6}
 .yn-match li span{background:#e0a458;color:#1a1412}
+.dice-switch{display:flex;align-items:flex-start;gap:12px;width:100%;text-align:left;cursor:pointer;padding:4px 2px}
+.dice-switch input{position:absolute;opacity:0;pointer-events:none}
+.dice-switch span{flex:none;width:46px;height:28px;border-radius:14px;background:rgba(255,255,255,.14);position:relative;transition:background .2s;margin-top:2px}
+.dice-switch span::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#f3e6d6;transition:transform .2s}
+.dice-switch input:checked+span{background:#e0a458}
+.dice-switch input:checked+span::after{transform:translateX(18px)}
+.dice-switch em{font-style:normal;font-size:15px;line-height:1.3;color:#f3e6d6;display:flex;flex-direction:column;gap:3px}
+.dice-switch small{font-size:12px;color:rgba(243,230,214,.55)}
 
