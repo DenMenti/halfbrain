@@ -5019,8 +5019,9 @@ async function callMedia(video, facing = 'user') {
 }
 // spiegazione che resta a schermo (le note spariscono dopo 2 secondi)
 function callPermHelp(what, e) {
-  if (e?.name !== 'NotAllowedError') return note(what + ': ' + callMediaErr(e));
-  pickMenu(what + ': il telefono non ha dato il permesso. Su iPhone: Impostazioni → App → Safari → Fotocamera e Microfono su "Chiedi". Poi chiudi del tutto SyncAgent, riaprila e usa "Prova microfono e video": deve comparire la richiesta, tocca Consenti.', [['Ho capito', null]]);
+  const code = ' [' + (e?.name || 'errore') + (e?.message ? ': ' + String(e.message).slice(0, 80) : '') + (navigator.mediaDevices ? '' : ' · mediaDevices assente') + ']';
+  if (e?.name !== 'NotAllowedError') return pickMenu(what + ': ' + callMediaErr(e) + code, [['Ho capito', null]]);
+  pickMenu(what + ': il telefono non ha dato il permesso. Su iPhone: Impostazioni → App → Safari → Fotocamera e Microfono su "Chiedi". Poi chiudi del tutto SyncAgent, riaprila e usa "Prova microfono e video": deve comparire la richiesta, tocca Consenti.' + code, [['Ho capito', null]]);
 }
 const callMediaErr = e => e?.name === 'NotAllowedError' ? 'permesso negato'
   : e?.name === 'NotFoundError' ? 'nessun microfono o fotocamera' : (e?.message || 'errore');
