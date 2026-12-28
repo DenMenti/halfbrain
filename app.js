@@ -6962,7 +6962,7 @@ async function ynOpen(m) {
 const SERATA = {
   nhm: {
     emoji: '🙊', name: 'Non ho mai', pre: 'Non ho mai…',
-    rule: 'Leggete la carta. Chi l\'ha fatto beve un sorso.',
+    rule: 'Chi l\'ha fatto beve un sorso. Se l\'avete fatto tutti e due, pegno per tutti e due.',
     items: [
       'mandato un messaggio piccante alla persona sbagliata',
       'fatto l\'amore in macchina',
@@ -7028,7 +7028,7 @@ const SERATA = {
   },
   pp: {
     emoji: '👉', name: 'Più probabile che…', pre: 'Chi dei due è più probabile che…',
-    rule: 'Al tre indicate tutti e due chi. Se non siete d\'accordo, bevete tutti e due.',
+    rule: 'Indicate in segreto chi dei due. Se indicate la stessa persona, paga un pegno. Se non siete d\'accordo, bevete tutti e due.',
     items: [
       'mandi una foto piccante nel momento meno adatto',
       'faccia il primo passo stasera',
@@ -7084,73 +7084,73 @@ const SERATA = {
   },
   bf: {
     emoji: '🔥', name: 'Bevi o fai', pre: '',
-    rule: 'A turno. Esce un pegno per chi ha il telefono: o lo fai, o bevi due sorsi.',
+    rule: 'A turno. Esce un pegno per chi tocca: o lo fai, o bevi due sorsi.',
     items: [
-      'Bacia l\'altra metà sul collo per dieci secondi.',
-      'Togli un capo di vestiario, a tua scelta.',
-      'Sussurra all\'orecchio dell\'altra metà cosa le faresti adesso.',
-      'Fai un massaggio alle spalle di un minuto.',
-      'Lascia che l\'altra metà ti tolga un capo di vestiario.',
-      'Bacia l\'altra metà dove sceglie lei, sopra i vestiti.',
-      'Descrivi il vostro momento più bello a letto, in tre frasi.',
-      'Siediti in braccio all\'altra metà fino al prossimo turno.',
-      'Fai un complimento al corpo dell\'altra metà, preciso e sincero.',
-      'Bevi un sorso dal bicchiere dell\'altra metà senza usare le mani.',
-      'Mordi piano il labbro dell\'altra metà.',
-      'Imita il modo in cui l\'altra metà ti guarda quando ha voglia.',
-      'Balla trenta secondi solo per l\'altra metà.',
-      'Bendati: l\'altra metà ti bacia in tre punti e tu indovini dove.',
+      'Togli un capo di vestiario, a tua scelta, davanti alla camera.',
+      'Lascia che sia l\'altra metà a scegliere quale capo togli.',
+      'Manda in chat un\'istantanea di un dettaglio di te, scelto dall\'altra metà.',
+      'Manda un vocale di dieci secondi in cui dici cosa le faresti se fosse lì.',
+      'Sussurra al microfono la cosa più sconcia che ti viene in mente.',
+      'Descrivi in tre frasi il vostro momento più bello a letto.',
       'Racconta una fantasia che non le hai mai detto.',
-      'Scegli un capo di vestiario dell\'altra metà da togliere.',
-      'Baciala come la prima volta.',
-      'Per un giro intero puoi toccare l\'altra metà solo con le labbra.',
-      'Scrivi con il dito sulla schiena dell\'altra metà una parola: deve indovinarla.',
-      'Fai un selfie insieme, il più provocante possibile. Resta tra voi.',
-      'Promettile una cosa per stanotte. Ad alta voce.',
-      'Dille quale parte di lei preferisci e perché.',
-      'Togli un capo di vestiario all\'altra metà usando solo i denti.',
-      'Accarezzale l\'interno del polso fino al prossimo turno.',
-      'Lascia che l\'altra metà decida dove baciarti.',
-      'Racconta la prima volta che l\'hai desiderata.',
-      'Bacia l\'altra metà per un minuto senza usare le mani.',
+      'Togliti un capo lentamente: deve durare almeno dieci secondi.',
+      'Inquadra solo la tua bocca e manda un bacio lento.',
+      'Mordi il labbro guardando in camera, per cinque secondi, senza ridere.',
       'Fai il verso che fai quando ti piace molto qualcosa.',
-      'Massaggia i piedi dell\'altra metà per un minuto.',
-      'Scegli una canzone e ballate stretti fino alla fine del ritornello.',
-      'Dì una cosa sconcia guardandola negli occhi, senza ridere.',
-      'Bacia lentamente la spalla dell\'altra metà.',
-      'Per i prossimi tre turni chiamala con un soprannome nuovo e piccante.',
-      'Rispondi sinceramente: cosa ti fa impazzire di lei?',
-      'L\'altra metà ti dà un ordine. Hai trenta secondi per eseguirlo.',
-      'Mostrale come ti piace un bacio.',
-      'Mettiti alle sue spalle e abbracciala finché non beve.',
-      'Lasciale un segno piccolo dove si vede poco.',
-      'Fai un complimento a voce bassa, all\'orecchio.',
-      'Prendi un cubetto di ghiaccio e passalo sul suo collo.',
-      'Scegli tu la posizione in cui finirà la serata, ma dillo solo all\'orecchio.',
+      'Accarezzati il collo in camera come vorresti che facesse l\'altra metà.',
+      'Per il prossimo giro resti con quello che l\'altra metà ti dice di togliere.',
+      'Balla trenta secondi in camera, solo per l\'altra metà.',
+      'Manda in chat un\'istantanea di quello che indossi sotto.',
+      'Dì una cosa sconcia guardando in camera, senza ridere.',
       'Racconta dove ti piacerebbe farlo almeno una volta.',
-      'Baciala sulle palpebre, poi sul naso, poi dove vuoi.',
-      'Togliti un capo, ma lentamente: deve durare almeno dieci secondi.',
-      'Fatti dare un bacio dove decidi tu.',
-      'Guardatevi negli occhi per trenta secondi senza parlare.',
-      'Imita come te la immagini quando è sola e pensa a te.',
-      'Passa un dito sulle sue labbra, poi baciala.',
       'Confessa una cosa che hai pensato di lei oggi.',
-      'Fai bere l\'altra metà dal tuo bicchiere.',
+      'Dille quale parte di lei preferisci e perché, nei dettagli.',
+      'Promettile una cosa per la prossima volta che vi vedete. Ad alta voce.',
+      'Scrivi in chat tre parole che descrivono cosa vorresti stanotte.',
+      'Per i prossimi tre turni chiamala con un soprannome nuovo e piccante.',
+      'L\'altra metà ti dà un ordine. Hai trenta secondi per eseguirlo in camera.',
+      'Inquadra la tua spalla nuda per dieci secondi.',
+      'Mostra in camera il capo di biancheria che le piace di più.',
+      'Imita il modo in cui l\'altra metà ti guarda quando ha voglia.',
+      'Spegni la luce e tieni solo una lampada accesa fino alla fine del gioco.',
+      'Mettiti a letto con il telefono per il prossimo giro.',
+      'Racconta la prima volta che l\'hai desiderata.',
+      'Rispondi sinceramente: cosa ti fa impazzire di lei?',
+      'Manda un\'istantanea delle tue labbra dopo esserti morso il labbro.',
+      'Fai uno spogliarello di un solo capo, con musica a tua scelta.',
+      'Leggi ad alta voce l\'ultimo messaggio piccante che le hai mandato.',
+      'Mostra in camera come ti piace essere baciato sul collo, con la tua mano.',
+      'Scegli tu cosa indosserà la prossima volta che vi vedete, e dillo.',
+      'Passa un dito sulle labbra guardando in camera, poi bevi un sorso.',
       'Scegli un pegno per l\'altra metà. Deve farlo lei.',
-      'Spegnete la luce per il prossimo minuto.',
-      'Lascia che l\'altra metà ti bendi fino al prossimo turno.',
-      'Dille cosa indossare la prossima volta che uscite.',
-      'Mandale un messaggio in SyncAgent che leggerà domani mattina.',
-      'Bacia l\'altra metà sul ventre.',
+      'Per un minuto rispondi solo con sguardi e gesti, niente parole.',
+      'Descrivi in dettaglio cosa indossi in questo momento.',
+      'Manda un vocale da riascoltare domani mattina.',
+      'Avvicina la camera e sussurra il suo nome tre volte, sempre più piano.',
+      'Togli un capo all\'altra metà a parole: scegli tu quale si toglie lei.',
+      'Mostra in camera il posto di casa dove la vorresti adesso.',
+      'Racconta il sogno più spinto che hai fatto su di lei.',
+      'Bevi un sorso senza usare le mani, in camera.',
+      'Fai un complimento al suo corpo, preciso e sincero, a voce bassa.',
+      'Dille cosa ti piacerebbe ricevere in chat stanotte.',
+      'Inquadra la tua mano e mostrale come la accarezzeresti.',
+      'Per il prossimo giro tieni la camera più vicina, solo viso e collo.',
       'Proponi un gioco per dopo. Se accetta, beve lei.',
-      'Per un minuto rispondi solo con baci.',
-      'Accarezzale la nuca e dille "dopo".',
-      'Il prossimo sorso lo bevi dalle sue labbra.',
+      'Fai finta che sia il vostro primo appuntamento: dille la frase con cui ci proveresti.',
+      'Togli un accessorio o un capo e lancialo fuori dall\'inquadratura.',
+      'Manda un\'istantanea che lei possa guardare una volta sola. Il soggetto lo scegli tu.',
+      'Racconta il vostro bacio migliore come se fosse una scena di un film.',
+      'Confessa una cosa che non le hai mai chiesto di fare.',
+      'Guardatevi in camera per trenta secondi senza parlare.',
+      'Accarezzati i capelli in camera come vorresti che facesse lei.',
+      'Rispondi con un sì o un no: stanotte penserai a lei? Poi spiega.',
+      'Chiudi gli occhi per un minuto e lasciati descrivere da lei cosa ti farebbe.',
+      'Il prossimo sorso lo bevi alla sua salute, con un brindisi piccante.',
     ],
   },
   ib: {
     emoji: '🎯', name: 'Indovina o bevi', pre: '',
-    rule: 'A turno. Chi ha il telefono risponde alla domanda pensando all\'altra metà. Se sbaglia beve. Se indovina, l\'altra metà paga un pegno.',
+    rule: 'A turno. Chi è di turno risponde alla domanda pensando all\'altra metà. Se sbaglia beve. Se indovina, l\'altra metà paga un pegno.',
     items: [
       'Qual è il punto del corpo dove le piace di più essere baciata?',
       'Qual è il suo capo di biancheria preferito, tra quelli che ha?',
@@ -7206,18 +7206,18 @@ const SERATA = {
   },
   ruota: {
     emoji: '🎡', name: 'Ruota dei sorsi', pre: '',
-    rule: 'A turno. Gira la ruota e fai quello che esce.',
+    rule: 'A turno. Gira la ruota e fai quello che esce. Se esce un pegno, si pesca dal mazzo.',
     items: [
       'Un sorso',
       'Due sorsi',
       'Fai bere l\'altra metà',
-      'Bevete insieme, a braccetto',
-      'Bacio di trenta secondi, poi un sorso',
+      'Brindate e bevete insieme',
+      'Pegno per te',
+      'Pegno per l\'altra metà',
       'Togli un capo, a tua scelta',
-      'Un minuto di massaggio dove decide l\'altra metà',
-      'Bevi un sorso dalle labbra dell\'altra metà',
+      'Bacio in camera, poi un sorso',
+      'Istantanea in chat: il soggetto lo sceglie l\'altra metà',
       'Salvo: nessuno beve',
-      'Scegli un pegno per l\'altra metà',
     ],
   },
 };
@@ -7273,6 +7273,12 @@ async function serAct(fn) {
   }
   note('La serata si è mossa nel frattempo: riprova');
   if (ser.open) serRoom();
+}
+// pegno pescato dal mazzo dei pegni standard; who = 'a' | 'b' | 'both'; poi si va avanti (after = cambia turno)
+function serPegno(st, who, after) {
+  st.phase = 'pegno'; st.pegnoFor = who; st.after = !!after; st.pdone = { a: false, b: false };
+  st.pegno = serShuffle(SERATA.bf.items)[0];
+  if (who === 'both') st.pegno2 = serShuffle(SERATA.bf.items.filter(x => x !== st.pegno))[0];
 }
 function serNext(st, flip) {
   st.i++;
@@ -7497,12 +7503,27 @@ function serRoom() {
   };
   const card = st.items[st.order?.[st.i] ?? 0] || '—';
   const turn = st.turn, judge = serOther(turn);
-  if (st.kind === 'nhm') {
+  if (st.phase === 'pegno' && st.kind !== 'bf') {
+    // pegno pescato dal mazzo: per uno dei due o per tutti e due (ognuno il suo)
+    const pf = st.pegnoFor, both = pf === 'both', forMe = both || pf === me;
+    showCard(both ? 'Pegno per te' : 'Pegno per ' + (pf === me ? 'te' : N(pf)), both && me === 'b' ? (st.pegno2 || st.pegno) : st.pegno || '—');
+    turnTxt.textContent = (st.kind === 'ib' ? 'Indovinato. ' : '') + (both ? 'Pegno per tutti e due: anche ' + N(ot) + ' ha il suo.' : '');
+    const done = (s, drink) => {
+      if (drink) s.sips[me] += 2;
+      if (s.pegnoFor === 'both') { s.pdone = { ...(s.pdone || {}), [me]: true }; if (s.pdone.a && s.pdone.b) serNext(s, s.after); }
+      else serNext(s, s.after);
+    };
+    if (forMe && !(both && st.pdone?.[me])) buttons([
+      ['Fatto', () => serAct(s => done(s, false)), 'main'],
+      ['Preferisco bere due sorsi', () => serAct(s => done(s, true)), 'alt'],
+    ]);
+    else wait('Aspetta che ' + N(ot) + ' paghi il pegno.');
+  } else if (st.kind === 'nhm') {
     showCard(S.pre, card);
     turnTxt.textContent = N(ot) + (st.done?.[ot] ? ' l\'ha fatto e beve 🥃' : ': ancora niente');
     buttons([
       [st.done?.[me] ? '🥃 L\'ho fatto (tocca per annullare)' : '🥃 L\'ho fatto', () => serAct(s => { s.done[me] = !s.done[me]; s.sips[me] += s.done[me] ? 1 : -1; }), 'alt' + (st.done?.[me] ? ' sel' : '')],
-      ['Prossima carta', () => serAct(s => serNext(s)), 'main'],
+      ['Prossima carta', () => serAct(s => { if (s.done.a && s.done.b) serPegno(s, 'both', false); else serNext(s); }), 'main'],
     ]);
   } else if (st.kind === 'pp') {
     showCard(S.pre, card);
@@ -7518,8 +7539,8 @@ function serRoom() {
       wait('');
     } else {
       const who = s => (s === me ? 'te' : N(ot));
-      turnTxt.textContent = pm === po ? 'D\'accordo: avete indicato tutti e due ' + who(pm) + '.' : 'Non d\'accordo: tu hai indicato ' + who(pm) + ', ' + N(ot) + ' ha indicato ' + (po === ot ? 'sé' : 'te') + '. Bevete tutti e due 🥃';
-      buttons([['Prossima carta', () => serAct(s => serNext(s)), 'main']]);
+      turnTxt.textContent = pm === po ? 'D\'accordo: avete indicato tutti e due ' + who(pm) + '. Paga un pegno.' : 'Non d\'accordo: tu hai indicato ' + who(pm) + ', ' + N(ot) + ' ha indicato ' + (po === ot ? 'sé' : 'te') + '. Bevete tutti e due 🥃';
+      buttons([pm === po ? ['Pegno per ' + (pm === me ? 'te' : N(ot)), () => serAct(s => serPegno(s, s.pick[me], false)), 'main'] : ['Prossima carta', () => serAct(s => serNext(s)), 'main']]);
     }
   } else if (st.kind === 'bf') {
     showCard('', card);
@@ -7530,21 +7551,13 @@ function serRoom() {
     ]);
     else wait('Guarda ' + N(turn) + ': fa il pegno o beve due sorsi.');
   } else if (st.kind === 'ib') {
-    if (st.phase === 'pegno') {
-      showCard('', st.pegno || '—');
-      turnTxt.textContent = 'Indovinato. Pegno per ' + (judge === me ? 'te' : N(judge)) + ':';
-      if (judge === me) buttons([
-        ['Fatto', () => serAct(s => serNext(s, true)), 'main'],
-        ['Preferisco bere due sorsi', () => serAct(s => { s.sips[me] += 2; serNext(s, true); }), 'alt'],
-      ]);
-      else wait('Aspetta che ' + N(judge) + ' paghi il pegno.');
-    } else {
+    {
       showCard('', card);
       if (turn === me) { turnTxt.textContent = 'Tocca a te: rispondi ad alta voce pensando a ' + N(ot) + '.'; wait(N(ot) + ' decide se hai indovinato.'); }
       else {
         turnTxt.textContent = N(turn) + ' risponde pensando a te. Giudichi tu.';
         buttons([
-          ['Indovinato', () => serAct(s => { s.phase = 'pegno'; s.pegno = serShuffle(SERATA.bf.items)[0]; }), 'main'],
+          ['Indovinato', () => serAct(s => serPegno(s, serOther(s.turn), true)), 'main'],
           ['Sbagliato: ' + N(turn) + ' beve', () => serAct(s => { s.sips[s.turn]++; serNext(s, true); }), 'alt'],
         ]);
       }
@@ -7567,7 +7580,9 @@ function serRoom() {
       res.querySelector('b').textContent = slices[st.n - 1];
       const m = slices[st.n - 1].match(/^(un|due|tre|\d)\s+sors/i);
       const k = m ? ({ un: 1, due: 2, tre: 3 }[m[1].toLowerCase()] || +m[1]) : 0;
-      if (turn === me) buttons([
+      const pg = /pegno/i.test(slices[st.n - 1]) ? (/altra metà|l'altr/i.test(slices[st.n - 1]) ? ot : me) : null;
+      if (turn === me && pg) buttons([['Pesca il pegno per ' + (pg === me ? 'te' : N(ot)), () => serAct(s => serPegno(s, pg, true)), 'main']]);
+      else if (turn === me) buttons([
         ...(k ? [['🥃 Bevo ' + (k === 1 ? 'un sorso' : k + ' sorsi'), () => serAct(s => { s.sips[me] += k; serNext(s, true); }), 'main']] : []),
         ['Fatto · passa a ' + N(ot), () => serAct(s => serNext(s, true)), k ? 'alt' : 'main'],
       ]);
@@ -7611,9 +7626,10 @@ const GAMES_INFO = [
     'Si gioca a distanza, ognuno sul suo telefono, di solito in chiamata o in videochiamata. La partita è una sola e si aggiorna in tempo reale su tutti e due.',
     'Scrivi il tuo nome, scegli un gioco e un mazzo: all\'altra metà arriva l\'invito in chat, lo tocca ed entra. Una nuova partita sostituisce quella in corso. Dalla partita si chiama con 📞 o 📹; durante la chiamata il pulsante "🥃 Serata" riporta al gioco e "((·)) Chiamata" torna alla chiamata.',
     'In alto i sorsi di ognuno. Tocca il tuo nome se hai bevuto un sorso in più. Ogni 10 sorsi arriva un promemoria per l\'acqua: i sorsi sono piccoli, la serata deve durare.',
-    '🎡 Ruota dei sorsi: a turno si gira la ruota e si fa quello che esce. Se lo spicchio dice "un sorso" o "due sorsi", il pulsante li conta da solo.',
-    '🙊 Non ho mai: esce una frase. Chi l\'ha fatto tocca "L\'ho fatto" e beve un sorso. Poi chiunque passa alla carta dopo.',
-    '👉 Più probabile che…: ognuno indica in segreto chi dei due. Quando avete scelto tutti e due si vede il risultato: se non siete d\'accordo, bevete tutti e due.',
+    '🎡 Ruota dei sorsi: a turno si gira la ruota e si fa quello che esce. Se lo spicchio dice "un sorso" o "due sorsi", il pulsante li conta da solo; se dice "pegno", si pesca un pegno dal mazzo.',
+    'Pegni: ci sono in tutti i giochi e sono pensati per giocare a distanza (in camera, in chat, al microfono). Chi deve pagare un pegno può sempre rifiutarlo bevendo due sorsi.',
+    '🙊 Non ho mai: esce una frase. Chi l\'ha fatto tocca "L\'ho fatto" e beve un sorso. Se l\'avete fatto tutti e due, alla carta dopo pagate un pegno a testa.',
+    '👉 Più probabile che…: ognuno indica in segreto chi dei due. Quando avete scelto tutti e due si vede il risultato: se avete indicato la stessa persona, paga un pegno; se non siete d\'accordo, bevete tutti e due.',
     '🔥 Bevi o fai: a turno esce un pegno per chi tocca. O lo fa, o beve due sorsi.',
     '🎯 Indovina o bevi: chi è di turno risponde ad alta voce a una domanda sull\'altra metà, che giudica. Se sbaglia beve un sorso; se indovina, l\'altra metà paga un pegno (o beve due sorsi).',
     'Mazzi vostri: con la matita ✎ accanto a un gioco puoi personalizzare lo standard (ne fai una copia da modificare) o crearne uno da zero. Una carta per riga; la ruota vuole da 4 a 12 spicchi. I mazzi li vedete e li modificate tutti e due.',
