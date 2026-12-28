@@ -6291,9 +6291,10 @@ function diceSend(kind) {
       <h2>${K.emoji} ${K.name}</h2>
       <p class="dice-sub">Titolo e tema</p>
       <textarea class="dice-theme" maxlength="120" rows="2" autocomplete="off"></textarea>
-      <p class="dice-sub">Cosa c'è in palio? Chi gioca vedrà solo la sua vincita.</p>
+      <p class="dice-sub">Cosa c'è in palio?</p>
       <div class="dice-rows"></div>
       ${K.fixed ? '' : '<div class="dice-count"><button class="minus" type="button">− spicchio</button><button class="plus" type="button">+ spicchio</button></div>'}
+      <label class="dice-switch"><input type="checkbox" class="dice-showall"><span></span><em>Mostra tutte le vincite dopo il lancio<small>Se è spento, chi gioca vede solo la sua e per le altre deve chiedertelo</small></em></label>
       <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
   const rowsBox = ov.querySelector('.dice-rows'), theme = ov.querySelector('.dice-theme');
@@ -6323,7 +6324,7 @@ function diceSend(kind) {
     e.target.disabled = true;
     try {
       await ensureAuth();
-      const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p, p_kind: kind });
+      const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p, p_kind: kind, p_show: ov.querySelector('.dice-showall').checked });
       if (error) throw error;
       const tt = t || DICE.title;
       await diceMsg({ body: K.emoji + ' ' + tt + (/[.!?…]$/.test(tt) ? ' ' : '. ') + K.cta, game: t ? { k: kind, g, t } : { k: kind, g } });
