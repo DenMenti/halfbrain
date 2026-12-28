@@ -6180,9 +6180,8 @@ const diceInvite = m => m?.game?.k === 'dice' && !m.game.of;
 const diceP = m => {
   const p = m?.game?.p;
   return Array.isArray(p) && p.length === 6 && p.every(x => Array.isArray(x) && typeof x[0] === 'string' && x[0].trim())
-    ? p.map(x => [String(x[0]).slice(0, 40), String(x[1] || '').slice(0, 90)]) : DICE.prizes;
+    ? p.map(x => [String(x[0]).slice(0, 80), String(x[1] || '').slice(0, 90)]) : DICE.prizes;
 };
-const diceMine = () => { try { const v = JSON.parse(localStorage.getItem('hb-dice-prizes') || 'null'); return Array.isArray(v) && v.length === 6 ? v : null; } catch { return null; } };
 // da 1 a 6, tutti con la stessa probabilità: si ricava dall'identificativo casuale dell'invito
 function diceNum(id) {
   let h = 2166136261;
@@ -6212,7 +6211,7 @@ function diceCardPaint(el, m) {
   c.classList.toggle('done', !!t);
   c.classList.toggle('wait', !t && isMine(m));
 }
-// prima di mandarlo, chi crea il gioco decide le sei vincite (si ricordano le ultime usate)
+// prima di mandarlo, chi crea il gioco scrive le sei vincite: una riga libera per numero, niente suggerimenti
 function diceSend() {
   let ov = $('#dice');
   if (!ov) {
@@ -6221,32 +6220,31 @@ function diceSend() {
     ov.id = 'dice';
     document.body.append(ov);
   }
-  const start = diceMine() || DICE.prizes;
   ov.innerHTML = `
     <button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in dice-edit">
       <h2>Le vincite</h2>
       <p class="dice-sub">Decidi tu cosa c'è dietro ogni numero.</p>
-      <div class="dice-rows">${[1, 2, 3, 4, 5, 6].map(n => `<div class="dice-row"><span class="dn">${n}</span><div><input class="pn" maxlength="40" placeholder="Nome della vincita" enterkeyhint="next"><input class="pd" maxlength="90" placeholder="Una riga, se vuoi" enterkeyhint="next"></div></div>`).join('')}</div>
-      <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button><button class="dice-leave dice-reset">Rimetti quelle di base</button></div>
+      <div class="dice-rows">${[1, 2, 3, 4, 5, 6].map(n => `<div class="dice-row"><span class="dn">${n}</span><div><input class="pn" maxlength="80" enterkeyhint="${n < 6 ? 'next' : 'done'}" autocomplete="off"></div></div>`).join('')}</div>
+      <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
   const rows = [...ov.querySelectorAll('.dice-row')];
-  const fill = list => rows.forEach((r, k) => { r.querySelector('.pn').value = list[k]?.[0] || ''; r.querySelector('.pd').value = list[k]?.[1] || ''; });
-  fill(start);
+  rows.forEach((r, k) => r.querySelector('.pn').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); (rows[k + 1]?.querySelector('.pn') || e.target).focus(); if (k === 5) e.target.blur(); }
+  }));
   ov.hidden = false;
+  rows[0].querySelector('.pn').focus();
   const close = () => { ov.hidden = true; ov.innerHTML = ''; };
   ov.querySelector('.dice-x').onclick = close;
-  ov.querySelector('.dice-reset').onclick = () => fill(DICE.prizes);
   ov.querySelector('.dice-send').onclick = async e => {
-    const p = rows.map(r => [r.querySelector('.pn').value.trim(), r.querySelector('.pd').value.trim()]);
+    const p = rows.map(r => [r.querySelector('.pn').value.trim(), '']);
     const miss = p.findIndex(x => !x[0]);
-    if (miss >= 0) { note('Manca il nome della vincita ' + (miss + 1)); rows[miss].querySelector('.pn').focus(); return; }
+    if (miss >= 0) { note('Manca la vincita del ' + (miss + 1)); rows[miss].querySelector('.pn').focus(); return; }
     e.target.disabled = true;
     try {
       await ensureAuth();
       const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, body: '🎲 ' + DICE.title, game: { k: 'dice', p } }).select().single();
       if (error) throw error;
-      try { localStorage.setItem('hb-dice-prizes', JSON.stringify(p)); } catch { /* niente */ }
       state.messages.set(data.id, data);
       archive(data);
       renderMessages(true);
