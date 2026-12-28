@@ -1418,9 +1418,16 @@ $('#nudge-pop').addEventListener('pointerdown', () => { $('#nudge-pop').hidden =
 // un piccolo battito sonoro; l'audio si sblocca al primo tocco (regola dei browser) e
 // non interrompe la musica che sta già suonando; col telefono in silenzioso non si sente
 let actx = null;
+// su iPhone la sessione audio "ambient" non disturba la musica ma impedisce di usare il microfono:
+// mentre si registra, si chiama o si prova il microfono si passa a "play-and-record"
+const capturing = () => { try { return !!(rec.stream || call.local || avt.st); } catch { return false; } };
+function gum(constraints) {
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'play-and-record'; } catch { /* niente */ }
+  return navigator.mediaDevices.getUserMedia(constraints);
+}
 document.addEventListener('pointerdown', () => {
   try {
-    if (navigator.audioSession && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
+    if (navigator.audioSession && !capturing() && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
     actx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
   } catch { /* niente audio */ }
@@ -1478,7 +1485,7 @@ function sendIcon() {
 async function recStart() {
   if (rec.mr) return;
   try {
-    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    rec.stream = await gum({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) { console.error(e); return note('Microfono non disponibile: controlla il permesso'); }
   rec.mime = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm']
     .find(t => MediaRecorder.isTypeSupported?.(t)) || '';
@@ -5012,7 +5019,7 @@ const call = { id: null, role: null, video: false, pc: null, local: null, remote
 
 const callOn = () => !!(call.id || call.incoming);
 async function callMedia(video, facing = 'user') {
-  return navigator.mediaDevices.getUserMedia({
+  return gum({
     audio: { echoCancellation: true, noiseSuppression: true },
     video: video ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } : false,
   });
@@ -5373,7 +5380,7 @@ $('#call-flip').onclick = async () => {
   if (!old) return;
   call.facing = call.facing === 'user' ? 'environment' : 'user';
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: call.facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const s = await gum({ video: { facingMode: call.facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
     const v = s.getVideoTracks()[0];
     await callVideoSender()?.replaceTrack(v);
     call.local.removeTrack(old); old.stop(); call.local.addTrack(v);
