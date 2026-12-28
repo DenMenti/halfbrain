@@ -302,6 +302,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-call">Chiama</button>
     <button id="b-vcall">Videochiama</button>
     <button id="b-avtest">Prova microfono e video</button>
+    <button id="b-dice">🎲 Gioco del dado</button>
     <button id="b-cap">Time capsule</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
@@ -1047,9 +1048,12 @@ function buildMsg(m) {
       el.append(b);
     }
   }
-  if (m.body) {
+  if (diceInvite(m)) {
+    el.classList.add('dicemsg');
+    el.append(diceCard(m));
+  } else if (m.body) {
     const t = document.createElement('div');
-    t.className = 'bubble';
+    t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-take' : '');
     t.textContent = m.body;
     el.append(t);
   }
@@ -1131,6 +1135,7 @@ function updateMeta(el, m) {
   if (m.nudge || m.call) return updateNudge(el, m);
   updateQuote(el, m);
   if (m.once) updateOnce(el, m);
+  if (diceInvite(m)) diceCardPaint(el, m);
   updateReacts(el, m);
   const bubble = el.querySelector('.bubble');
   if (bubble && m.body && bubble.textContent !== m.body) bubble.textContent = m.body;
@@ -2312,7 +2317,7 @@ function openSheet(id) {
   $('#a-copy').hidden = !m.body;
   $('#a-save').hidden = !!m.once || !!m.nudge || !!m.call;
   $('#a-reply').hidden = !!m.nudge || !!m.call;
-  $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m));
+  $('#a-edit').hidden = !(isMine(m) && m.body && !isExpired(m) && !m.game);
   $('#a-save').textContent = arc.saved.has(id) ? 'Togli dai salvati' : 'Salva';
   $('#a-del').textContent = isMine(m) ? 'Elimina per tutti' : 'Elimina da questo dispositivo';
   input.blur();
@@ -6147,5 +6152,158 @@ $('#wr-x').onclick = e => { e.stopPropagation(); wrClose(); };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') setTimeout(() => capCheck().catch(console.error), 2000);
 });
+
+
+/* ---- Gioco del dado. Lo manda in chat chi ha voglia di giocare; l'altra metà tira una volta sola.
+   Il numero è deciso dall'invito stesso (non si può ritirare finché non esce quello che si vuole).
+   Se ritira il premio, in chat arriva il messaggio; se lo lascia lì, la carta resta lì
+   finché il messaggio non sparisce come tutti gli altri. Le vincite si cambiano qui sotto. */
+const DICE = {
+  title: 'Tocca a te',
+  invite: 'Tiri, scopri, decidi.',
+  consent: 'Tra le vincite c\'è anche una foto esplicita. Puoi sempre dire di no.',
+  rolling: 'Vediamo…',
+  cover: 'Girala',
+  take: 'Preso. Ora sai cosa aspettarti.',
+  leave: 'Va bene così. Il dado ha tutto il tempo del mondo.',
+  prizes: [
+    ['Senza ritaglio', 'Quella che conosci, finalmente tutta.'],
+    ['Lo scatto nuovo', 'Inedita. Audace il giusto.'],
+    ['Censurata', 'Nuova, con un segreto in mezzo.'],
+    ['Senza censura', 'Nuova, niente segreti.'],
+    ['D\'autore', 'Luce, ombra e pelle.'],
+    ['Il sei', 'La più esplicita. Lo sai già.'],
+  ],
+};
+const diceInvite = m => m?.game?.k === 'dice' && !m.game.of;
+// da 1 a 6, tutti con la stessa probabilità: si ricava dall'identificativo casuale dell'invito
+function diceNum(id) {
+  let h = 2166136261;
+  for (const c of String(id)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+  return Math.floor((h / 4294967296) * 6) + 1;
+}
+const diceTaken = id => [...state.messages.values()].find(x => x.game?.k === 'dice' && x.game.of === id && !isExpired(x));
+const diceLocal = (id, v) => { try { if (v === undefined) return localStorage.getItem('hb-dice-' + id); localStorage.setItem('hb-dice-' + id, v); } catch { return null; } };
+function diceCard(m) {
+  const c = document.createElement('div');
+  c.className = 'dice-card';
+  c.setAttribute('role', 'button');
+  c.innerHTML = '<b>🎲 ' + DICE.title + '</b><span></span>';
+  c.onclick = () => { const cur = state.messages.get(m.id); if (cur && !isMine(cur) && !diceTaken(cur.id)) diceOpen(cur); };
+  return c;
+}
+function diceCardPaint(el, m) {
+  const c = el.querySelector('.dice-card');
+  if (!c) return;
+  const t = diceTaken(m.id), st = diceLocal(m.id), n = diceNum(m.id);
+  let txt;
+  if (t) txt = 'Ritirato: il ' + t.game.n + ' · ' + DICE.prizes[t.game.n - 1][0];
+  else if (isMine(m)) txt = 'Inviato · aspetta che tiri';
+  else if (st === 'left') txt = 'Lasciato lì: il ' + n + ' · tocca per ritirarlo';
+  else txt = DICE.invite + ' Tocca per giocare';
+  c.querySelector('span').textContent = txt;
+  c.classList.toggle('done', !!t);
+  c.classList.toggle('wait', !t && isMine(m));
+}
+function diceSend() {
+  pickMenu('Mandare il gioco del dado? L\'altra metà tira una volta sola e decide se ritirare il premio.', [
+    ['Manda il gioco', async () => {
+      try {
+        await ensureAuth();
+        const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, body: '🎲 ' + DICE.title, game: { k: 'dice' } }).select().single();
+        if (error) throw error;
+        state.messages.set(data.id, data);
+        archive(data);
+        renderMessages(true);
+      } catch (e) { console.error(e); note('Invio non riuscito: ' + errIt(e)); }
+    }],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+$('#b-dice').onclick = e => { e.stopPropagation(); $('#menu').hidden = true; diceSend(); };
+
+function diceOpen(m) {
+  input.blur();
+  let ov = $('#dice');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.className = 'dice-ov';
+    ov.id = 'dice';
+    document.body.append(ov);
+  }
+  const n = diceNum(m.id), left = diceLocal(m.id) === 'left';
+  const [name, desc] = DICE.prizes[n - 1];
+  ov.innerHTML = `
+    <button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in">
+      <h2></h2><p class="dice-sub"></p>
+      <div class="die" data-n="1"><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="face f${f}">${'<i></i>'.repeat(f)}</div>`).join('')}</div></div>
+      <button class="dice-go">Tira il dado</button>
+      <p class="dice-fine"></p>
+      <div class="dice-flip" hidden><div class="dice-cardx"><div class="back"></div><div class="front"><em></em><b></b><span></span></div></div></div>
+      <div class="dice-acts" hidden><button class="dice-take">Ritiro il premio</button><button class="dice-leave">Lo lascio lì</button></div>
+      <p class="dice-msg" hidden></p>
+    </div>`;
+  ov.querySelector('h2').textContent = DICE.title;
+  ov.querySelector('.dice-sub').textContent = DICE.invite;
+  ov.querySelector('.dice-fine').textContent = DICE.consent;
+  ov.querySelector('.back').textContent = DICE.cover;
+  ov.querySelector('.front em').textContent = 'È uscito il ' + n;
+  ov.querySelector('.front b').textContent = name;
+  ov.querySelector('.front span').textContent = desc;
+  ov.hidden = false;
+  const close = () => { ov.hidden = true; ov.innerHTML = ''; };
+  ov.querySelector('.dice-x').onclick = close;
+  const die = ov.querySelector('.die'), go = ov.querySelector('.dice-go'), flip = ov.querySelector('.dice-flip');
+  const showCard = () => {
+    go.hidden = true;
+    flip.hidden = false;
+    die.dataset.n = n;
+    die.classList.remove('rolling');
+    if (left) { flip.classList.add('open'); ov.querySelector('.dice-acts').hidden = false; }
+  };
+  if (left) showCard();
+  go.onclick = () => {
+    go.disabled = true;
+    ov.querySelector('.dice-sub').textContent = DICE.rolling;
+    die.classList.add('rolling');
+    navigator.vibrate?.([20, 60, 20, 60, 30]);
+    setTimeout(() => { die.classList.remove('rolling'); die.dataset.n = n; ov.querySelector('.dice-sub').textContent = DICE.invite; }, 1100);
+    setTimeout(showCard, 1500);
+  };
+  flip.onclick = () => {
+    if (flip.classList.contains('open')) return;
+    flip.classList.add('open');
+    navigator.vibrate?.(15);
+    setTimeout(() => { ov.querySelector('.dice-acts').hidden = false; }, 450);
+  };
+  const done = txt => {
+    ov.querySelector('.dice-acts').hidden = true;
+    const p = ov.querySelector('.dice-msg');
+    p.textContent = txt;
+    p.hidden = false;
+    setTimeout(close, 2200);
+  };
+  ov.querySelector('.dice-take').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await ensureAuth();
+      const { data, error } = await sb.from('messages').insert({
+        brain_id: state.brain.id, body: '🎲 È uscito il ' + n + ': ' + name + '. Lo ritiro.', game: { k: 'dice', of: m.id, n }, reply_to: m.id,
+      }).select().single();
+      if (error) throw error;
+      state.messages.set(data.id, data);
+      archive(data);
+      diceLocal(m.id, 'taken');
+      renderMessages(true);
+      done(DICE.take);
+    } catch (err) { console.error(err); e.target.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
+  };
+  ov.querySelector('.dice-leave').onclick = () => {
+    diceLocal(m.id, 'left');
+    renderMessages(false);
+    done(DICE.leave);
+  };
+}
 
 boot();
