@@ -1056,6 +1056,7 @@ function buildMsg(m) {
     t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-res' : '');
     t.textContent = m.body;
     el.append(t);
+    if (m.game?.act === 'ask' && !isMine(m)) el.append(diceAskActs(m));
   }
   const reacts = document.createElement('div');
   reacts.className = 'reacts';
@@ -1136,6 +1137,7 @@ function updateMeta(el, m) {
   updateQuote(el, m);
   if (m.once) updateOnce(el, m);
   if (diceInvite(m)) diceCardPaint(el, m);
+  if (m.game?.act === 'ask') diceAskPaint(el, m);
   updateReacts(el, m);
   const bubble = el.querySelector('.bubble');
   if (bubble && m.body && bubble.textContent !== m.body) bubble.textContent = m.body;
@@ -6154,11 +6156,12 @@ document.addEventListener('visibilitychange', () => {
 });
 
 
-/* ---- Gioco del dado. Chi vuole giocare scrive le sei vincite (una riga libera per numero) e manda
-   l'invito in chat: "Vuoi tentare di vincere? Tira il dado." L'altra metà tira una volta sola,
-   vede subito la vincita e decide: la ritira o la lascia lì. In chat arriva comunque cosa è uscito
-   e cosa ha deciso, così chi ha mandato il gioco lo sa. Chi l'ha lasciata lì può ancora ritirarla
-   finché l'invito non sparisce. Il numero è deciso dall'invito: non si tira a oltranza. */
+/* ---- Gioco del dado. Chi vuole giocare scrive titolo e tema e le sei vincite (una riga per numero).
+   Le vincite restano sul server (tabella dice_games, migrazione 029): l'invito in chat non le contiene.
+   L'altra metà tira una volta sola (il numero lo decide il server), vede solo la sua vincita
+   e decide: la ritira o la lascia lì. In chat arriva cosa è uscito e cosa ha deciso.
+   Può chiedere di vedere tutte le vincite in palio: le vede solo se chi ha creato il gioco approva.
+   Gli inviti vecchi con le vincite dentro (game.p) funzionano ancora come prima. */
 const DICE = {
   title: 'Vuoi tentare di vincere?',
   invite: 'Tira il dado.',
@@ -6168,24 +6171,27 @@ const DICE = {
   leave: 'Va bene così. Il dado ha tutto il tempo del mondo.',
 };
 const diceInvite = m => m?.game?.k === 'dice' && !m.game.of;
-// titolo e tema scritti da chi manda il gioco (se manca, quello di base)
 const diceT = m => (typeof m?.game?.t === 'string' && m.game.t.trim()) ? m.game.t.trim().slice(0, 120) : DICE.title;
-// le vincite scritte da chi ha mandato il gioco
+// solo per gli inviti vecchi, che portavano le vincite nel messaggio
 const diceP = m => {
   const p = m?.game?.p;
-  return Array.isArray(p) && p.length === 6 ? p.map(x => String(Array.isArray(x) ? x[0] : x || '').slice(0, 90) || '—') : ['—', '—', '—', '—', '—', '—'];
+  return Array.isArray(p) && p.length === 6 ? p.map(x => String(Array.isArray(x) ? x[0] : x || '').slice(0, 90) || '—') : null;
 };
-// da 1 a 6, tutti con la stessa probabilità: si ricava dall'identificativo casuale dell'invito
 function diceNum(id) {
   let h = 2166136261;
   for (const c of String(id)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return Math.floor((h / 4294967296) * 6) + 1;
 }
+const diceAll = id => [...state.messages.values()].filter(x => x.game?.k === 'dice' && x.game.of === id && !isExpired(x));
 // cosa ha deciso chi ha tirato: 'take' vince su 'left'
 const diceRes = id => {
-  const rs = [...state.messages.values()].filter(x => x.game?.k === 'dice' && x.game.of === id && !isExpired(x));
-  return rs.find(x => x.game.act !== 'left') || rs.find(x => x.game.act === 'left') || null;
+  const rs = diceAll(id);
+  return rs.find(x => x.game.act === 'take' || (x.game.n && !x.game.act)) || rs.find(x => x.game.act === 'left') || null;
 };
+// la richiesta di vedere le vincite: l'ultima parola in chat (ask, okread, noread)
+const diceReveal = id => diceAll(id).filter(x => ['ask', 'okread', 'noread'].includes(x.game.act))
+  .sort((a, b) => a.created_at.localeCompare(b.created_at)).pop()?.game.act || null;
+const diceWon = (m, r) => r?.game.w || diceP(m)?.[r.game.n - 1] || '';
 function diceCard(m) {
   const c = document.createElement('div');
   c.className = 'dice-card';
@@ -6194,23 +6200,59 @@ function diceCard(m) {
   c.querySelector('b').textContent = '🎲 ' + diceT(m);
   c.onclick = () => {
     const cur = state.messages.get(m.id);
-    const r = cur && diceRes(cur.id);
-    if (cur && !isMine(cur) && (!r || r.game.act === 'left')) diceOpen(cur);
+    if (!cur) return;
+    if (!isMine(cur)) return diceOpen(cur);
+    if (cur.game.g) diceMineView(cur);
   };
   return c;
 }
 function diceCardPaint(el, m) {
   const c = el.querySelector('.dice-card');
   if (!c) return;
-  const r = diceRes(m.id), mine = isMine(m);
+  const r = diceRes(m.id), mine = isMine(m), rv = diceReveal(m.id);
   let txt;
   if (r) {
-    const what = 'È uscito il ' + r.game.n + ': ' + diceP(m)[r.game.n - 1];
+    const what = 'È uscito il ' + r.game.n + ': ' + diceWon(m, r);
     txt = what + (r.game.act === 'left' ? (mine ? ' · lasciato lì' : ' · lasciato lì, tocca se cambi idea') : ' · ritirato');
   } else txt = mine ? 'Inviato · aspetta che tiri' : DICE.invite;
+  if (rv === 'okread' && !mine) txt += ' · tocca per vedere tutte le vincite';
   c.querySelector('span').textContent = txt;
   c.classList.toggle('done', !!r && r.game.act !== 'left');
-  c.classList.toggle('wait', mine);
+  c.classList.toggle('wait', mine && !m.game.g);
+}
+// sotto la richiesta di vedere le vincite, chi ha creato il gioco trova Approva / Rifiuta
+function diceAskActs(m) {
+  const box = document.createElement('div');
+  box.className = 'dice-askacts';
+  box.innerHTML = '<button class="ok">Approva</button><button class="no">Rifiuta</button>';
+  box.querySelector('.ok').onclick = e => { e.stopPropagation(); diceAnswer(m, true); };
+  box.querySelector('.no').onclick = e => { e.stopPropagation(); diceAnswer(m, false); };
+  return box;
+}
+function diceAskPaint(el, m) {
+  const box = el.querySelector('.dice-askacts');
+  if (box) box.hidden = diceReveal(m.game.of) !== 'ask';
+}
+async function diceMsg(fields) {
+  await ensureAuth();
+  const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, ...fields }).select().single();
+  if (error) throw error;
+  state.messages.set(data.id, data);
+  archive(data);
+  renderMessages(true);
+  return data;
+}
+async function diceAnswer(ask, ok) {
+  const inv = state.messages.get(ask.game.of);
+  if (!inv?.game?.g) return;
+  try {
+    const { error } = await sb.rpc('dice_answer', { p_game: inv.game.g, p_ok: ok });
+    if (error) throw error;
+    await diceMsg({
+      body: ok ? '🎲 Ok: puoi vedere tutte le vincite in palio.' : '🎲 Le vincite restano un segreto.',
+      game: { k: 'dice', of: inv.id, act: ok ? 'okread' : 'noread' }, reply_to: ask.id,
+    });
+  } catch (e) { console.error(e); note('Non riuscito: ' + errIt(e)); }
 }
 function diceOv() {
   let ov = $('#dice');
@@ -6222,7 +6264,7 @@ function diceOv() {
   }
   return ov;
 }
-// prima di mandarlo, chi crea il gioco scrive le sei vincite
+// prima di mandarlo, chi crea il gioco scrive titolo e tema e le sei vincite
 function diceSend() {
   const ov = diceOv();
   ov.innerHTML = `
@@ -6231,7 +6273,7 @@ function diceSend() {
       <h2>Il tuo gioco</h2>
       <p class="dice-sub">Titolo e tema</p>
       <textarea class="dice-theme" maxlength="120" rows="2" autocomplete="off"></textarea>
-      <p class="dice-sub">Cosa c'è dietro ogni numero?</p>
+      <p class="dice-sub">Cosa c'è dietro ogni numero? Chi tira vedrà solo il suo.</p>
       <div class="dice-rows">${[1, 2, 3, 4, 5, 6].map(n => `<div class="dice-row"><span class="dn">${n}</span><input class="pn" maxlength="90" enterkeyhint="${n < 6 ? 'next' : 'done'}" autocomplete="off"></div>`).join('')}</div>
       <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
@@ -6244,15 +6286,14 @@ function diceSend() {
     const p = ins.map(x => x.value.trim());
     const miss = p.findIndex(x => !x);
     if (miss >= 0) { note('Manca la vincita del ' + (miss + 1)); ins[miss].focus(); return; }
+    const t = theme.value.replace(/\s+/g, ' ').trim().slice(0, 120);
     e.target.disabled = true;
     try {
       await ensureAuth();
-      const t = theme.value.replace(/\s+/g, ' ').trim().slice(0, 120);
-      const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, body: '🎲 ' + (t || DICE.title) + (/[.!?…]$/.test(t || DICE.title) ? ' ' : '. ') + DICE.invite, game: t ? { k: 'dice', t, p } : { k: 'dice', p } }).select().single();
+      const { data: g, error } = await sb.rpc('dice_create', { p_brain: state.brain.id, p_title: t || null, p_prizes: p });
       if (error) throw error;
-      state.messages.set(data.id, data);
-      archive(data);
-      renderMessages(true);
+      const tt = t || DICE.title;
+      await diceMsg({ body: '🎲 ' + tt + (/[.!?…]$/.test(tt) ? ' ' : '. ') + DICE.invite, game: t ? { k: 'dice', g, t } : { k: 'dice', g } });
       close();
     } catch (err) { console.error(err); e.target.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
   };
@@ -6260,68 +6301,118 @@ function diceSend() {
 }
 $('#b-dice').onclick = e => { e.stopPropagation(); $('#menu').hidden = true; diceSend(); };
 
-// chi riceve: tira, vede la vincita, decide
-function diceOpen(m) {
-  input.blur();
+const DIE_HTML = `<div class="die" data-n="1"><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="face f${f}">${'<i></i>'.repeat(f)}</div>`).join('')}</div></div>`;
+function diceListHtml(list, n) {
+  return '<ol class="dice-list">' + list.map((x, k) => `<li class="${k + 1 === n ? 'won' : ''}"><span>${k + 1}</span><b></b></li>`).join('') + '</ol>';
+}
+function diceFillList(root, list) { root.querySelectorAll('.dice-list b').forEach((b, k) => { b.textContent = list[k]; }); }
+// chi ha creato il gioco: le sue vincite e cosa è uscito
+async function diceMineView(m) {
+  let v;
+  try { const r = await sb.rpc('dice_view', { p_game: m.game.g }); if (r.error) throw r.error; v = r.data; }
+  catch (e) { return note('Gioco non disponibile: ' + errIt(e)); }
   const ov = diceOv();
-  const n = diceNum(m.id), prize = diceP(m)[n - 1], left = diceRes(m.id)?.game.act === 'left';
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in"><h2></h2><p class="dice-sub"></p>${diceListHtml(v.prizes || [], v.n)}</div>`;
+  ov.querySelector('h2').textContent = diceT(m);
+  ov.querySelector('.dice-sub').textContent = v.n ? 'È uscito il ' + v.n : 'Non ha ancora tirato';
+  diceFillList(ov, v.prizes || []);
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
+}
+// chi riceve: tira, vede solo la sua vincita, decide; può chiedere di vedere le altre
+async function diceOpen(m) {
+  input.blur();
+  const legacy = !m.game.g;
+  let v = { n: null, prize: null, reveal: null, prizes: null };
+  if (legacy) {
+    const n = diceNum(m.id), p = diceP(m) || [];
+    v = { n: null, prize: p[n - 1], legacyN: n };
+  } else {
+    try { const r = await sb.rpc('dice_view', { p_game: m.game.g }); if (r.error) throw r.error; v = r.data; }
+    catch (e) { return note('Gioco non disponibile: ' + errIt(e)); }
+  }
+  const ov = diceOv();
   ov.innerHTML = `
     <button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in">
       <h2></h2><p class="dice-sub"></p>
-      <div class="die" data-n="1"><div class="cube">${[1, 2, 3, 4, 5, 6].map(f => `<div class="face f${f}">${'<i></i>'.repeat(f)}</div>`).join('')}</div></div>
+      ${DIE_HTML}
       <button class="dice-go">Tira il dado</button>
       <p class="dice-fine"></p>
       <div class="dice-prize" hidden><em></em><b></b></div>
       <div class="dice-acts" hidden><button class="dice-take">Ritiro il premio</button><button class="dice-leave">Lo lascio lì</button></div>
       <p class="dice-msg" hidden></p>
+      <div class="dice-reveal" hidden></div>
     </div>`;
   ov.querySelector('h2').textContent = diceT(m);
   ov.querySelector('.dice-sub').textContent = DICE.invite;
   ov.querySelector('.dice-fine').textContent = DICE.consent;
-  ov.querySelector('.dice-prize em').textContent = 'È uscito il ' + n;
-  ov.querySelector('.dice-prize b').textContent = prize;
   ov.hidden = false;
   const close = () => { ov.hidden = true; ov.innerHTML = ''; };
   ov.querySelector('.dice-x').onclick = close;
   const die = ov.querySelector('.die'), go = ov.querySelector('.dice-go');
-  const showPrize = () => {
+  const paint = () => {
+    const r = diceRes(m.id), rv = diceReveal(m.id);
     go.hidden = true;
     ov.querySelector('.dice-fine').hidden = true;
-    die.dataset.n = n;
+    die.dataset.n = v.n;
     die.classList.remove('rolling');
-    ov.querySelector('.dice-sub').textContent = left ? 'L\'avevi lasciata lì.' : '';
+    ov.querySelector('.dice-sub').textContent = r?.game.act === 'left' ? 'L\'avevi lasciata lì.' : r ? 'L\'hai ritirata.' : '';
+    ov.querySelector('.dice-prize em').textContent = 'È uscito il ' + v.n;
+    ov.querySelector('.dice-prize b').textContent = v.prize;
     ov.querySelector('.dice-prize').hidden = false;
-    ov.querySelector('.dice-acts').hidden = false;
-    ov.querySelector('.dice-leave').hidden = left;
+    ov.querySelector('.dice-acts').hidden = !!r && r.game.act !== 'left';
+    ov.querySelector('.dice-leave').hidden = !!r;
+    // l'elenco completo: solo se chi ha creato il gioco ha detto sì
+    const box = ov.querySelector('.dice-reveal');
+    if (legacy) { box.hidden = true; return; }
+    box.hidden = false;
+    if (v.prizes) { box.innerHTML = diceListHtml(v.prizes, v.n); diceFillList(box, v.prizes); }
+    else if (rv === 'ask') box.innerHTML = '<p class="dice-note">Hai chiesto di vedere tutte le vincite: aspetta la risposta.</p>';
+    else {
+      box.innerHTML = (rv === 'noread' ? '<p class="dice-note">L\'altra metà ha preferito tenerle segrete.</p>' : '') + '<button class="dice-askbtn">Chiedi di vedere tutte le vincite</button>';
+      box.querySelector('.dice-askbtn').onclick = async e => {
+        e.target.disabled = true;
+        try {
+          const { error } = await sb.rpc('dice_ask', { p_game: m.game.g });
+          if (error) throw error;
+          await diceMsg({ body: '🎲 Vorrei vedere tutte le vincite in palio.', game: { k: 'dice', of: m.id, act: 'ask' }, reply_to: m.id });
+          paint();
+        } catch (err) { console.error(err); e.target.disabled = false; note('Non riuscito: ' + errIt(err)); }
+      };
+    }
   };
-  if (left) showPrize();
-  go.onclick = () => {
+  if (v.n) paint();
+  go.onclick = async () => {
     go.disabled = true;
     ov.querySelector('.dice-sub').textContent = DICE.rolling;
     die.classList.add('rolling');
     navigator.vibrate?.([20, 60, 20, 60, 30]);
-    setTimeout(() => { die.classList.remove('rolling'); die.dataset.n = n; }, 1100);
-    setTimeout(() => { navigator.vibrate?.(15); showPrize(); }, 1550);
+    const t0 = Date.now();
+    try {
+      if (legacy) v.n = v.legacyN;
+      else { const r = await sb.rpc('dice_roll', { p_game: m.game.g }); if (r.error) throw r.error; Object.assign(v, r.data); }
+    } catch (e) {
+      die.classList.remove('rolling'); go.disabled = false;
+      ov.querySelector('.dice-sub').textContent = DICE.invite;
+      return note('Il dado non è partito: ' + errIt(e));
+    }
+    await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
+    die.classList.remove('rolling'); die.dataset.n = v.n;
+    setTimeout(() => { navigator.vibrate?.(15); paint(); }, 450);
   };
   const answer = async (act, btn) => {
     btn.disabled = true;
     try {
-      await ensureAuth();
-      const { data, error } = await sb.from('messages').insert({
-        brain_id: state.brain.id,
-        body: '🎲 È uscito il ' + n + ': ' + prize + '. ' + (act === 'take' ? 'Lo ritiro.' : 'Lo lascio lì.'),
-        game: { k: 'dice', of: m.id, n, act }, reply_to: m.id,
-      }).select().single();
-      if (error) throw error;
-      state.messages.set(data.id, data);
-      archive(data);
-      renderMessages(true);
+      await diceMsg({
+        body: '🎲 È uscito il ' + v.n + ': ' + v.prize + '. ' + (act === 'take' ? 'Lo ritiro.' : 'Lo lascio lì.'),
+        game: { k: 'dice', of: m.id, n: v.n, act, w: String(v.prize).slice(0, 90) }, reply_to: m.id,
+      });
       ov.querySelector('.dice-acts').hidden = true;
       const p = ov.querySelector('.dice-msg');
       p.textContent = act === 'take' ? DICE.take : DICE.leave;
       p.hidden = false;
-      setTimeout(close, 2200);
+      if (!ov.querySelector('.dice-askbtn')) setTimeout(close, 2200);
     } catch (err) { console.error(err); btn.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
   };
   ov.querySelector('.dice-take').onclick = e => answer('take', e.target);
