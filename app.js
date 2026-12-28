@@ -6278,6 +6278,7 @@ $('#b-dice').onclick = e => {
     ['🎟️ Gratta e vinci', () => diceSend('scratch')],
     ['🎡 Ruota', () => diceSend('wheel')],
     ['✅ Sì · no · forse', () => ynStart()],
+    ['🥃 Serata · giochi da bere', () => serataOpen()],
     ['Annulla', null, 'dim'],
   ]);
 };
@@ -6868,6 +6869,508 @@ async function ynOpen(m) {
       ynOpen(m);
     } catch (err) { console.error(err); note('Non riuscito: ' + errIt(err)); close(); }
   };
+  step();
+}
+
+/* ---- Serata: giochi da bere dal vivo, su un telefono solo. Mazzi standard qui sotto;
+   quelli personalizzati stanno nella tabella drink_decks (migrazione 032), condivisi tra le due metà. */
+const SERATA = {
+  nhm: {
+    emoji: '🙊', name: 'Non ho mai', pre: 'Non ho mai…',
+    rule: 'Leggete la carta. Chi l\'ha fatto beve un sorso.',
+    items: [
+      'mandato un messaggio piccante alla persona sbagliata',
+      'fatto l\'amore in macchina',
+      'pensato a te durante una riunione',
+      'finto di dormire per evitare una conversazione',
+      'fatto una foto senza vestiti e poi cancellata',
+      'fatto l\'amore fuori casa, all\'aperto',
+      'baciato qualcuno il primo giorno che l\'ho conosciuto',
+      'avuto un sogno erotico su qualcuno che conosco',
+      'sbirciato il telefono di qualcun altro',
+      'fatto l\'amore in un posto dove potevano scoprirci',
+      'mentito sulla mia età',
+      'comprato biancheria pensando a chi l\'avrebbe vista',
+      'guardato un film per adulti in compagnia',
+      'fatto il bagno nudo in mare o in piscina',
+      'scritto una cosa piccante e poi non l\'ho mandata',
+      'pensato a te sotto la doccia',
+      'ballato in modo provocante per qualcuno',
+      'fatto l\'amore al mattino prima della sveglia',
+      'usato del cibo durante un momento intimo',
+      'lasciato un segno sul collo di qualcuno',
+      'fatto finta che fosse il primo appuntamento',
+      'avuto una cotta per un collega',
+      'fatto qualcosa di piccante in un camerino',
+      'detto "ti amo" per primo',
+      'tenuto gli occhi aperti durante un bacio',
+      'cercato su internet una posizione nuova',
+      'mandato un vocale con la voce bassa apposta',
+      'fatto l\'amore in una casa che non era la mia',
+      'scelto un vestito per far ingelosire qualcuno',
+      'fatto un massaggio che è finito in un altro modo',
+      'riletto i nostri messaggi vecchi',
+      'baciato qualcuno sotto la pioggia',
+      'dormito senza niente addosso',
+      'avuto paura di essere sentito dai vicini',
+      'fatto l\'amore in cucina',
+      'immaginato una scena piccante con te in un posto pubblico',
+      'girato senza biancheria sotto i vestiti',
+      'fatto una cosa a letto solo perché me l\'hai chiesto',
+      'fatto una sorpresa piccante a qualcuno',
+      'ricevuto una foto che ho guardato più di una volta',
+      'chiuso la porta a chiave per stare tranquilli',
+      'baciato qualcuno davanti ad amici per farli imbarazzare',
+      'detto una bugia per uscire prima da una cena',
+      'usato una benda sugli occhi',
+      'fatto l\'amore due volte nella stessa giornata',
+      'fatto l\'amore in hotel e lasciato la camera in disordine',
+      'messo una canzone apposta per l\'atmosfera',
+      'giocato a spogliarello',
+      'pensato a te mentre ero con altre persone',
+      'fatto il primo passo',
+      'arrossito leggendo un messaggio tuo',
+      'fatto l\'amore con la luce accesa',
+      'provato qualcosa di nuovo e poi voluto rifarlo subito',
+      'fatto la doccia in due',
+      'parlato di sesso con i miei amici',
+      'detto una cosa sconcia ad alta voce senza volerlo',
+      'messo un completo che non avevi ancora visto',
+      'fatto l\'amore in silenzio assoluto',
+      'svegliato qualcuno con i baci',
+      'pensato di proporti una cosa e poi non ho avuto coraggio',
+    ],
+  },
+  pp: {
+    emoji: '👉', name: 'Più probabile che…', pre: 'Chi dei due è più probabile che…',
+    rule: 'Al tre indicate tutti e due chi. Se non siete d\'accordo, bevete tutti e due.',
+    items: [
+      'mandi una foto piccante nel momento meno adatto',
+      'faccia il primo passo stasera',
+      'si addormenti subito dopo',
+      'proponga di farlo in un posto strano',
+      'arrossisca per una battuta spinta',
+      'si spogli per primo',
+      'dica una cosa sconcia a cena',
+      'si dimentichi un anniversario',
+      'compri un giocattolo per adulti',
+      'faccia rumore e svegli i vicini',
+      'scriva un messaggio piccante in orario di lavoro',
+      'proponga un gioco di ruolo',
+      'perda a spogliarello',
+      'vada in giro senza biancheria',
+      'tenga il broncio per una sciocchezza',
+      'baci l\'altra metà in pubblico senza preavviso',
+      'si ubriachi per primo stasera',
+      'chieda il bis',
+      'conosca a memoria i punti deboli dell\'altra metà',
+      'organizzi un weekend solo per stare a letto',
+      'si ingelosisca per uno sguardo',
+      'sia più bravo a baciare',
+      'faccia finta di avere mal di testa',
+      'si faccia beccare a guardare l\'altra metà che si spoglia',
+      'mandi un vocale che non dovrebbe ascoltare nessuno',
+      'riesca a resistere di più senza toccare',
+      'proponga la doccia insieme',
+      'faccia un complimento sfacciato',
+      'si tolga le scarpe e i vestiti appena entra in casa',
+      'si innamori di nuovo stasera',
+      'perda la testa per una canzone lenta',
+      'tenga una foto piccante nel telefono',
+      'si offenda se perde a questo gioco',
+      'cominci a ridere nel momento sbagliato',
+      'proponga di saltare la cena',
+      'scelga il film e poi non lo guardi',
+      'lasci i segni',
+      'chieda scusa per primo dopo una lite',
+      'dica "ancora cinque minuti" a letto',
+      'voglia riprovare una cosa fatta una volta sola',
+      'si metta a ballare sul divano',
+      'mandi un messaggio ubriaco',
+      'organizzi una sorpresa piccante',
+      'confessi un sogno erotico',
+      'si vergogni di più a guardarsi allo specchio insieme',
+      'abbia pensato all\'altra metà oggi in un momento poco adatto',
+      'proponga di spegnere i telefoni',
+      'regga di più il vino',
+      'comandi stasera',
+      'finisca questo gioco in camera da letto',
+    ],
+  },
+  bf: {
+    emoji: '🔥', name: 'Bevi o fai', pre: '',
+    rule: 'A turno. Esce un pegno per chi ha il telefono: o lo fai, o bevi due sorsi.',
+    items: [
+      'Bacia l\'altra metà sul collo per dieci secondi.',
+      'Togli un capo di vestiario, a tua scelta.',
+      'Sussurra all\'orecchio dell\'altra metà cosa le faresti adesso.',
+      'Fai un massaggio alle spalle di un minuto.',
+      'Lascia che l\'altra metà ti tolga un capo di vestiario.',
+      'Bacia l\'altra metà dove sceglie lei, sopra i vestiti.',
+      'Descrivi il vostro momento più bello a letto, in tre frasi.',
+      'Siediti in braccio all\'altra metà fino al prossimo turno.',
+      'Fai un complimento al corpo dell\'altra metà, preciso e sincero.',
+      'Bevi un sorso dal bicchiere dell\'altra metà senza usare le mani.',
+      'Mordi piano il labbro dell\'altra metà.',
+      'Imita il modo in cui l\'altra metà ti guarda quando ha voglia.',
+      'Balla trenta secondi solo per l\'altra metà.',
+      'Bendati: l\'altra metà ti bacia in tre punti e tu indovini dove.',
+      'Racconta una fantasia che non le hai mai detto.',
+      'Scegli un capo di vestiario dell\'altra metà da togliere.',
+      'Baciala come la prima volta.',
+      'Per un giro intero puoi toccare l\'altra metà solo con le labbra.',
+      'Scrivi con il dito sulla schiena dell\'altra metà una parola: deve indovinarla.',
+      'Fai un selfie insieme, il più provocante possibile. Resta tra voi.',
+      'Promettile una cosa per stanotte. Ad alta voce.',
+      'Dille quale parte di lei preferisci e perché.',
+      'Togli un capo di vestiario all\'altra metà usando solo i denti.',
+      'Accarezzale l\'interno del polso fino al prossimo turno.',
+      'Lascia che l\'altra metà decida dove baciarti.',
+      'Racconta la prima volta che l\'hai desiderata.',
+      'Bacia l\'altra metà per un minuto senza usare le mani.',
+      'Fai il verso che fai quando ti piace molto qualcosa.',
+      'Massaggia i piedi dell\'altra metà per un minuto.',
+      'Scegli una canzone e ballate stretti fino alla fine del ritornello.',
+      'Dì una cosa sconcia guardandola negli occhi, senza ridere.',
+      'Bacia lentamente la spalla dell\'altra metà.',
+      'Per i prossimi tre turni chiamala con un soprannome nuovo e piccante.',
+      'Rispondi sinceramente: cosa ti fa impazzire di lei?',
+      'L\'altra metà ti dà un ordine. Hai trenta secondi per eseguirlo.',
+      'Mostrale come ti piace un bacio.',
+      'Mettiti alle sue spalle e abbracciala finché non beve.',
+      'Lasciale un segno piccolo dove si vede poco.',
+      'Fai un complimento a voce bassa, all\'orecchio.',
+      'Prendi un cubetto di ghiaccio e passalo sul suo collo.',
+      'Scegli tu la posizione in cui finirà la serata, ma dillo solo all\'orecchio.',
+      'Racconta dove ti piacerebbe farlo almeno una volta.',
+      'Baciala sulle palpebre, poi sul naso, poi dove vuoi.',
+      'Togliti un capo, ma lentamente: deve durare almeno dieci secondi.',
+      'Fatti dare un bacio dove decidi tu.',
+      'Guardatevi negli occhi per trenta secondi senza parlare.',
+      'Imita come te la immagini quando è sola e pensa a te.',
+      'Passa un dito sulle sue labbra, poi baciala.',
+      'Confessa una cosa che hai pensato di lei oggi.',
+      'Fai bere l\'altra metà dal tuo bicchiere.',
+      'Scegli un pegno per l\'altra metà. Deve farlo lei.',
+      'Spegnete la luce per il prossimo minuto.',
+      'Lascia che l\'altra metà ti bendi fino al prossimo turno.',
+      'Dille cosa indossare la prossima volta che uscite.',
+      'Mandale un messaggio in SyncAgent che leggerà domani mattina.',
+      'Bacia l\'altra metà sul ventre.',
+      'Proponi un gioco per dopo. Se accetta, beve lei.',
+      'Per un minuto rispondi solo con baci.',
+      'Accarezzale la nuca e dille "dopo".',
+      'Il prossimo sorso lo bevi dalle sue labbra.',
+    ],
+  },
+  ib: {
+    emoji: '🎯', name: 'Indovina o bevi', pre: '',
+    rule: 'A turno. Chi ha il telefono risponde alla domanda pensando all\'altra metà. Se sbaglia beve. Se indovina, l\'altra metà paga un pegno.',
+    items: [
+      'Qual è il punto del corpo dove le piace di più essere baciata?',
+      'Qual è il suo capo di biancheria preferito, tra quelli che ha?',
+      'In che stanza di casa preferirebbe farlo, a parte il letto?',
+      'Cosa le hai detto che l\'ha fatta arrossire di più?',
+      'Qual è il momento della giornata in cui ha più voglia?',
+      'Qual è la cosa che le piace di più di te, fisicamente?',
+      'Preferisce la luce accesa o spenta?',
+      'Qual è la canzone che le fa venire voglia di ballare stretta?',
+      'Dove le piacerebbe fare un weekend solo per voi due?',
+      'Che cosa la fa ridere anche nei momenti seri?',
+      'Qual è la sua fantasia che conosci?',
+      'Cosa ordinerebbe al ristorante per farti un dispetto?',
+      'Qual è il complimento che le fa più piacere ricevere?',
+      'Preferisce essere svegliata con un caffè o con un bacio?',
+      'Qual è il vostro posto più audace di sempre?',
+      'Cosa indosserebbe per farti impazzire?',
+      'Qual è il suo profumo preferito?',
+      'Che cosa le dà più fastidio quando siete a letto?',
+      'Qual è la prima cosa che ha notato di te?',
+      'Ricordi cosa indossava al vostro primo appuntamento?',
+      'Qual è il suo bacio preferito: lento, rubato o lungo?',
+      'Quanti sorsi regge prima di diventare sfacciata?',
+      'Cosa le piace che le sussurri all\'orecchio?',
+      'Qual è la sua posizione preferita per dormire con te?',
+      'Qual è la cosa che vorrebbe provare e non ha ancora detto ad alta voce?',
+      'Preferisce comandare o lasciarsi guidare?',
+      'Qual è il suo film romantico preferito?',
+      'Dove le piace essere toccata quando siete in pubblico?',
+      'Qual è il messaggio tuo che ha riletto più volte?',
+      'Qual è il suo punto debole: collo, orecchie o schiena?',
+      'Cosa farebbe se avesse la casa libera per un giorno intero con te?',
+      'Qual è il suo dolce preferito?',
+      'In quale occasione ha avuto più voglia di te?',
+      'Qual è il suo sogno nel cassetto più grande?',
+      'Come preferisce essere chiamata quando siete soli?',
+      'Qual è la cosa più pazza che farebbe per te?',
+      'Quale tuo capo di vestiario preferisce toglierti?',
+      'Le piace di più baciare o essere baciata?',
+      'Qual è la sua stagione preferita per stare a letto fino a tardi?',
+      'Cosa la fa sentire più desiderata?',
+      'Qual è il suo vino o cocktail preferito?',
+      'Cosa le hai fatto che non dimenticherà mai?',
+      'Qual è il posto in pubblico dove ha avuto più voglia di baciarti?',
+      'Preferisce un massaggio alla schiena o ai piedi?',
+      'Che cosa le piace guardare di te quando non te ne accorgi?',
+      'Qual è il ricordo più bello del vostro primo anno?',
+      'Quanto tempo resiste senza toccarti quando è stanca?',
+      'Qual è la sua parola preferita per dire che ha voglia?',
+      'Doccia o vasca, in due?',
+      'Cosa vuole fare stanotte, secondo te?',
+    ],
+  },
+  ruota: {
+    emoji: '🎡', name: 'Ruota dei sorsi', pre: '',
+    rule: 'A turno. Gira la ruota e fai quello che esce.',
+    items: [
+      'Un sorso',
+      'Due sorsi',
+      'Fai bere l\'altra metà',
+      'Bevete insieme, a braccetto',
+      'Bacio di trenta secondi, poi un sorso',
+      'Togli un capo, a tua scelta',
+      'Un minuto di massaggio dove decide l\'altra metà',
+      'Bevi un sorso dalle labbra dell\'altra metà',
+      'Salvo: nessuno beve',
+      'Scegli un pegno per l\'altra metà',
+    ],
+  },
+};
+const SERATA_ORDER = ['ruota', 'nhm', 'pp', 'bf', 'ib'];
+const ser = { decks: [], names: ['Lui', 'Lei'], sips: [0, 0], turn: 0 };
+try {
+  const v = JSON.parse(localStorage.getItem('hb-serata') || 'null');
+  if (Array.isArray(v?.names) && v.names.length === 2) ser.names = v.names.map(x => String(x || '').slice(0, 14) || '—');
+} catch {}
+const serSave = () => { try { localStorage.setItem('hb-serata', JSON.stringify({ names: ser.names })); } catch {} };
+const serEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function serLoad() {
+  await ensureAuth();
+  const { data, error } = await sb.from('drink_decks').select('*').eq('brain_id', state.brain.id).order('created_at');
+  if (error) throw error;
+  ser.decks = data || [];
+}
+const serLines = t => t.split('\n').map(x => x.trim().slice(0, 200)).filter(Boolean);
+function serShuffle(a) { a = a.slice(); for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; }
+
+// la schermata della serata: giocatori e i cinque giochi, ognuno con il mazzo standard e quelli vostri
+async function serataOpen() {
+  input.blur();
+  const ov = diceOv();
+  ov.innerHTML = '<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in ser-home"><h2>🥃 Serata</h2><p class="dice-sub">Carico i mazzi…</p></div>';
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
+  try { await serLoad(); } catch (e) { console.error(e); note('Mazzi personalizzati non caricati: ' + errIt(e)); }
+  serHome();
+}
+function serHome() {
+  const ov = diceOv();
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in ser-home">
+      <h2>🥃 Serata</h2>
+      <p class="dice-sub">Si gioca dal vivo, passandovi questo telefono. Sorsi piccoli: deve durare la serata, non il bicchiere.</p>
+      <div class="ser-names"><input maxlength="14" autocomplete="off"><span>e</span><input maxlength="14" autocomplete="off"></div>
+      <div class="ser-games"></div>
+    </div>`;
+  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
+  ov.querySelectorAll('.ser-names input').forEach((i, k) => {
+    i.value = ser.names[k];
+    i.oninput = () => { ser.names[k] = i.value.trim().slice(0, 14) || (k ? 'Lei' : 'Lui'); serSave(); };
+  });
+  const box = ov.querySelector('.ser-games');
+  for (const kind of SERATA_ORDER) {
+    const S = SERATA[kind], mine = ser.decks.filter(d => d.kind === kind);
+    const g = document.createElement('div');
+    g.className = 'ser-game';
+    g.innerHTML = `<b>${S.emoji} ${serEsc(S.name)}</b><span>${serEsc(S.rule)}</span><div class="ser-decks"></div>`;
+    const decks = g.querySelector('.ser-decks');
+    const chip = (label, fn, cls) => { const b = document.createElement('button'); b.className = 'ser-chip' + (cls ? ' ' + cls : ''); b.textContent = label; b.onclick = fn; decks.append(b); };
+    chip('▶ Standard', () => serPlay(kind, S.items, 'Standard'));
+    mine.forEach(d => chip('▶ ' + d.title, () => serPlay(kind, d.items, d.title)));
+    chip('✎', () => serDecksMenu(kind), 'edit');
+    box.append(g);
+  }
+}
+function serDecksMenu(kind) {
+  const S = SERATA[kind];
+  pickMenu(S.name + ': i vostri mazzi', [
+    ['Personalizza lo standard', () => serEdit(kind, null, S.name + ' · nostro', S.items)],
+    ['Nuovo mazzo da zero', () => serEdit(kind, null, '', [])],
+    ...ser.decks.filter(d => d.kind === kind).map(d => ['✎ ' + d.title, () => serEdit(kind, d, d.title, d.items)]),
+    ['Annulla', null, 'dim'],
+  ]);
+}
+// una riga per carta (per la ruota: uno spicchio per riga, da 4 a 12)
+function serEdit(kind, deck, title, items) {
+  const S = SERATA[kind], ov = diceOv(), wheel = kind === 'ruota';
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in ser-edit">
+      <h2>${S.emoji} ${serEsc(S.name)}</h2>
+      <p class="dice-sub">Nome del mazzo</p>
+      <input class="ser-title" maxlength="60" autocomplete="off">
+      <p class="dice-sub">${wheel ? 'Uno spicchio per riga, da 4 a 12' : 'Una carta per riga'}${S.pre ? ' · ogni carta comincia con «' + serEsc(S.pre) + '»' : ''}</p>
+      <textarea class="ser-items" rows="14" autocomplete="off"></textarea>
+      <p class="dice-note ser-count"></p>
+      <div class="dice-acts"><button class="dice-take ser-save">Salva</button>${deck ? '<button class="dice-leave ser-del">Elimina mazzo</button>' : ''}<button class="dice-leave ser-back">Annulla</button></div>
+    </div>`;
+  const t = ov.querySelector('.ser-title'), ta = ov.querySelector('.ser-items'), cnt = ov.querySelector('.ser-count');
+  t.value = title; ta.value = items.join('\n');
+  const count = () => { const n = serLines(ta.value).length; cnt.textContent = n + (wheel ? ' spicchi' : n === 1 ? ' carta' : ' carte') + (wheel && (n < 4 || n > 12) ? ' · ne servono da 4 a 12' : ''); };
+  ta.oninput = count; count();
+  ov.querySelector('.dice-x').onclick = serHome;
+  ov.querySelector('.ser-back').onclick = serHome;
+  ov.querySelector('.ser-save').onclick = async e => {
+    const lines = serLines(ta.value), name = t.value.trim().slice(0, 60);
+    if (!name) return note('Dai un nome al mazzo');
+    if (!lines.length) return note('Scrivi almeno una carta');
+    if (wheel && (lines.length < 4 || lines.length > 12)) return note('La ruota vuole da 4 a 12 spicchi');
+    if (lines.length > 300) return note('Massimo 300 carte');
+    e.target.disabled = true;
+    try {
+      await ensureAuth();
+      const row = { title: name, items: lines, updated_at: new Date().toISOString() };
+      const q = deck ? sb.from('drink_decks').update(row).eq('id', deck.id)
+        : sb.from('drink_decks').insert({ ...row, brain_id: state.brain.id, kind, side: state.side });
+      const { error } = await q;
+      if (error) throw error;
+      await serLoad();
+      note('Mazzo salvato');
+      serHome();
+    } catch (err) { console.error(err); e.target.disabled = false; note('Non salvato: ' + errIt(err)); }
+  };
+  ov.querySelector('.ser-del')?.addEventListener('click', () => pickMenu('Eliminare il mazzo «' + deck.title + '»? Sparisce anche per l\'altra metà.', [
+    ['Elimina', async () => {
+      try {
+        const { error } = await sb.from('drink_decks').delete().eq('id', deck.id);
+        if (error) throw error;
+        await serLoad(); serHome();
+      } catch (err) { console.error(err); note('Non eliminato: ' + errIt(err)); }
+    }, 'danger'],
+    ['Annulla', null, 'dim'],
+  ]));
+}
+
+// il gioco: carte pescate senza ripetere finché il mazzo non finisce, sorsi contati per giocatore
+function serPlay(kind, items, deckName) {
+  const S = SERATA[kind], ov = diceOv(), N = ser.names;
+  ser.sips = [0, 0]; ser.turn = 0;
+  let pile = [], card = '', rot = 0, spun = false;
+  const draw = () => { if (!pile.length) pile = serShuffle(items); card = pile.pop(); };
+  const other = () => 1 - ser.turn;
+  const sip = (who, n = 1) => {
+    const before = ser.sips[who];
+    ser.sips[who] += n;
+    navigator.vibrate?.(10);
+    if (Math.floor(ser.sips[who] / 10) > Math.floor(before / 10)) note(N[who] + ' è a ' + ser.sips[who] + ' sorsi: un bicchiere d\'acqua ci sta bene.');
+    paintTop();
+  };
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in ser-play">
+      <button class="ser-backlink">‹ Serata</button>
+      <div class="ser-top"><button data-w="0"></button><button data-w="1"></button></div>
+      <p class="ser-turn"></p>
+      <div class="ser-stage"></div>
+      <div class="ser-acts"></div>
+      <p class="dice-note ser-foot"></p>
+    </div>`;
+  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
+  ov.querySelector('.ser-backlink').onclick = serHome;
+  ov.querySelector('.ser-foot').textContent = S.name + ' · ' + deckName + ' · tocca un nome per aggiungere un sorso';
+  const paintTop = () => ov.querySelectorAll('.ser-top button').forEach(b => {
+    const w = +b.dataset.w;
+    b.textContent = N[w] + ' 🥃 ' + ser.sips[w];
+    b.classList.toggle('on', ['bf', 'ib', 'ruota'].includes(kind) && w === ser.turn);
+  });
+  ov.querySelectorAll('.ser-top button').forEach(b => b.onclick = () => sip(+b.dataset.w));
+  const stage = ov.querySelector('.ser-stage'), acts = ov.querySelector('.ser-acts'), turn = ov.querySelector('.ser-turn');
+  const buttons = list => {
+    acts.replaceChildren(...list.map(([label, fn, cls]) => {
+      const b = document.createElement('button');
+      b.textContent = label; b.className = cls || ''; b.onclick = fn;
+      return b;
+    }));
+  };
+  const showCard = (pre, text) => {
+    stage.innerHTML = '<div class="yn-card ser-card"><div>' + (pre ? '<em></em>' : '') + '<b></b></div></div>';
+    if (pre) stage.querySelector('em').textContent = pre;
+    stage.querySelector('b').textContent = text;
+  };
+  const next = flip => { if (flip) ser.turn = other(); step(); };
+  const step = () => {
+    paintTop();
+    turn.textContent = '';
+    if (kind === 'nhm') {
+      draw(); showCard(S.pre, card);
+      const done = [false, false];
+      const tog = (w, b) => { done[w] = !done[w]; b.classList.toggle('sel', done[w]); if (done[w]) sip(w); else { ser.sips[w]--; paintTop(); } };
+      buttons([
+        ['🥃 ' + N[0] + ' l\'ha fatto', e => tog(0, e.currentTarget), 'alt'],
+        ['🥃 ' + N[1] + ' l\'ha fatto', e => tog(1, e.currentTarget), 'alt'],
+        ['Prossima carta', () => next(), 'main'],
+      ]);
+    } else if (kind === 'pp') {
+      draw(); showCard(S.pre, card);
+      turn.textContent = 'Al tre, indicate chi.';
+      buttons([
+        ['Siamo d\'accordo', () => next(), 'main'],
+        ['Non d\'accordo: bevete tutti e due', () => { sip(0); sip(1); next(); }, 'alt'],
+      ]);
+    } else if (kind === 'bf') {
+      draw(); showCard('', card);
+      turn.textContent = 'Tocca a ' + N[ser.turn];
+      buttons([
+        ['Fatto', () => next(true), 'main'],
+        ['Preferisco bere due sorsi', () => { sip(ser.turn, 2); next(true); }, 'alt'],
+      ]);
+    } else if (kind === 'ib') {
+      draw(); showCard('', card);
+      turn.textContent = N[ser.turn] + ', rispondi pensando a ' + N[other()] + '. ' + N[other()] + ' giudica.';
+      buttons([
+        ['Indovinato', () => {
+          const pegno = serShuffle(SERATA.bf.items)[0];
+          turn.textContent = 'Indovinato. Pegno per ' + N[other()] + ':';
+          showCard('', pegno);
+          buttons([
+            ['Fatto', () => next(true), 'main'],
+            [N[other()] + ' preferisce bere due sorsi', () => { sip(other(), 2); next(true); }, 'alt'],
+          ]);
+        }, 'main'],
+        ['Sbagliato: ' + N[ser.turn] + ' beve', () => { sip(ser.turn); next(true); }, 'alt'],
+      ]);
+    } else {
+      const slices = items.slice(0, 12), count = slices.length;
+      turn.textContent = 'Tocca a ' + N[ser.turn];
+      stage.innerHTML = wheelHtml(count) + '<div class="ser-res"></div>' + diceListHtml(slices, 0);
+      diceFillList(stage, slices);
+      const w = stage.querySelector('.wheel-svg');
+      w.style.transform = `rotate(${rot}deg)`;
+      spun = false;
+      buttons([['Gira la ruota', e => {
+        if (spun) return;
+        spun = true; e.currentTarget.disabled = true;
+        const n = 1 + Math.floor(Math.random() * count);
+        rot = (Math.floor(rot / 360) + 6) * 360 + wheelAngle(n, count);
+        navigator.vibrate?.([20, 60, 20, 60, 30]);
+        w.style.transition = 'transform 4s cubic-bezier(.12,.6,.12,1)';
+        requestAnimationFrame(() => { w.style.transform = `rotate(${rot}deg)`; });
+        setTimeout(() => {
+          navigator.vibrate?.(15);
+          stage.querySelectorAll('.dice-list li').forEach((li, k) => li.classList.toggle('won', k + 1 === n));
+          const res = stage.querySelector('.ser-res');
+          res.innerHTML = '<div class="dice-prize"><em></em><b></b></div>';
+          res.querySelector('em').textContent = N[ser.turn] + ', è uscito il ' + n;
+          res.querySelector('b').textContent = slices[n - 1];
+          const m = slices[n - 1].match(/^(un|due|tre|\d)\s+sors/i);
+          const k = m ? ({ un: 1, due: 2, tre: 3 }[m[1].toLowerCase()] || +m[1]) : 0;
+          buttons([
+            ...(k ? [['🥃 ' + N[ser.turn] + ' beve ' + (k === 1 ? 'un sorso' : k + ' sorsi'), () => { sip(ser.turn, k); next(true); }, 'main']] : []),
+            ['Fatto · passa a ' + N[other()], () => next(true), k ? 'alt' : 'main'],
+          ]);
+        }, 4200);
+      }, 'main']]);
+    }
+  };
+  ov.hidden = false;
   step();
 }
 
