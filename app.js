@@ -249,6 +249,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="call-mic">Microfono</button>
     <button id="call-cam">Video</button>
     <button id="call-flip">Gira</button>
+    <button id="call-ser">🥃 Serata</button>
     <button class="call-no" id="call-end">Chiudi</button>
   </div>
 </div>
@@ -687,6 +688,7 @@ function subscribe() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'calls', filter: `brain_id=eq.${id}` }, p => callRow(p.new))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'half_status', filter: `brain_id=eq.${id}` }, onStatus)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'drink_sessions', filter: `brain_id=eq.${id}` }, p => p.new && serRemote(p.new))
     .subscribe(async s => {
       if (s === 'SUBSCRIBED' && document.visibilityState === 'visible') await trackMe();
     });
@@ -1054,6 +1056,9 @@ function buildMsg(m) {
   } else if (ynInvite(m)) {
     el.classList.add('dicemsg');
     el.append(ynCard(m));
+  } else if (serInvite(m)) {
+    el.classList.add('dicemsg');
+    el.append(serCard(m));
   } else if (m.body) {
     const t = document.createElement('div');
     t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-res' : '');
@@ -5635,6 +5640,7 @@ $('#call-cam').onclick = async () => {
   } catch (e) { note('Video non disponibile: ' + callMediaErr(e)); }
   callPaintCtl();
 };
+$('#call-ser').onclick = () => serJoin();
 $('#call-flip').onclick = async () => {
   const old = call.local?.getVideoTracks()[0];
   if (!old) return;
@@ -7137,46 +7143,99 @@ const SERATA = {
   },
 };
 const SERATA_ORDER = ['ruota', 'nhm', 'pp', 'bf', 'ib'];
-const ser = { decks: [], names: ['Lui', 'Lei'], sips: [0, 0], turn: 0 };
-try {
-  const v = JSON.parse(localStorage.getItem('hb-serata') || 'null');
-  if (Array.isArray(v?.names) && v.names.length === 2) ser.names = v.names.map(x => String(x || '').slice(0, 14) || '—');
-} catch {}
-const serSave = () => { try { localStorage.setItem('hb-serata', JSON.stringify({ names: ser.names })); } catch {} };
+/* La serata si gioca a distanza, ognuno sul suo telefono, di solito in chiamata o videochiamata.
+   Lo stato della partita è uno solo per coppia (tabella drink_sessions, migrazione 033): ogni mossa
+   lo aggiorna con un controllo di versione e l'altra metà lo riceve in tempo reale. */
+const ser = { decks: [], sess: null, open: false, rot: 0, spinShown: 0, spinTimer: null };
+const SER_ME_KEY = 'hb-serata-me';
+const serMyName = () => { try { return (localStorage.getItem(SER_ME_KEY) || '').slice(0, 14); } catch { return ''; } };
 const serEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const serOther = s => (s === 'a' ? 'b' : 'a');
+const serName = (st, s) => st?.names?.[s] || (s === state.side ? 'Tu' : 'L\'altra metà');
+const serLines = t => t.split('\n').map(x => x.trim().slice(0, 200)).filter(Boolean);
+function serShuffle(a) { a = a.slice(); for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; }
 async function serLoad() {
   await ensureAuth();
   const { data, error } = await sb.from('drink_decks').select('*').eq('brain_id', state.brain.id).order('created_at');
   if (error) throw error;
   ser.decks = data || [];
 }
-const serLines = t => t.split('\n').map(x => x.trim().slice(0, 200)).filter(Boolean);
-function serShuffle(a) { a = a.slice(); for (let k = a.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [a[k], a[j]] = [a[j], a[k]]; } return a; }
+async function serFetch() {
+  await ensureAuth();
+  const { data, error } = await sb.from('drink_sessions').select('*').eq('brain_id', state.brain.id).maybeSingle();
+  if (error) throw error;
+  ser.sess = data || null;
+  return ser.sess;
+}
+// arriva dal canale in tempo reale (e dopo ogni mossa nostra)
+function serRemote(row) {
+  if (!row?.state || (ser.sess && row.ver <= ser.sess.ver)) return;
+  const prev = ser.sess;
+  ser.sess = row;
+  const me = state.side, a = prev?.state?.sips?.[me] || 0, b = row.state.sips?.[me] || 0;
+  if (prev && row.state.started === prev.state.started && Math.floor(b / 10) > Math.floor(a / 10)) note('Sei a ' + b + ' sorsi: un bicchiere d\'acqua ci sta bene.');
+  if (ser.open) serRoom();
+}
+// una mossa: si applica allo stato più recente; se nel frattempo l'altra metà ha mosso, si riprova
+async function serAct(fn) {
+  for (let t = 0; t < 4; t++) {
+    const cur = ser.sess;
+    if (!cur) return;
+    const st = JSON.parse(JSON.stringify(cur.state));
+    if (fn(st) === false) return ser.open && serRoom();
+    try {
+      const { data, error } = await sb.from('drink_sessions')
+        .update({ state: st, ver: cur.ver + 1, updated_at: new Date().toISOString() })
+        .eq('brain_id', state.brain.id).eq('ver', cur.ver).select();
+      if (error) throw error;
+      if (data?.length) return serRemote(data[0]);
+      await serFetch();
+    } catch (e) { console.error(e); note('Mossa non riuscita: ' + errIt(e)); return ser.open && serRoom(); }
+  }
+  note('La serata si è mossa nel frattempo: riprova');
+  if (ser.open) serRoom();
+}
+function serNext(st, flip) {
+  st.i++;
+  if (st.i >= st.order.length) { st.order = serShuffle(st.order); st.i = 0; }
+  st.done = { a: false, b: false }; st.pick = { a: null, b: null };
+  st.phase = 'card'; st.pegno = null; st.n = null;
+  if (flip) st.turn = serOther(st.turn);
+}
 
-// la schermata della serata: giocatori e i cinque giochi, ognuno con il mazzo standard e quelli vostri
+// la schermata della serata: il tuo nome e i cinque giochi, ognuno con il mazzo standard e quelli vostri
 async function serataOpen() {
   input.blur();
   const ov = diceOv();
-  ov.innerHTML = '<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in ser-home"><h2>🥃 Serata</h2><p class="dice-sub">Carico i mazzi…</p></div>';
+  ser.open = false;
+  ov.innerHTML = '<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in ser-home"><h2>🥃 Serata</h2><p class="dice-sub">Carico…</p></div>';
   ov.hidden = false;
-  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
-  try { await serLoad(); } catch (e) { console.error(e); note('Mazzi personalizzati non caricati: ' + errIt(e)); }
+  ov.querySelector('.dice-x').onclick = serClose;
+  try { await Promise.all([serLoad(), serFetch()]); } catch (e) { console.error(e); note('Non caricato tutto: ' + errIt(e)); }
   serHome();
 }
+function serClose() { const ov = diceOv(); ser.open = false; clearTimeout(ser.spinTimer); ov.hidden = true; ov.innerHTML = ''; }
 function serHome() {
   const ov = diceOv();
+  ser.open = false;
+  const live = ser.sess?.state?.kind && SERATA[ser.sess.state.kind];
   ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in ser-home">
       <h2>🥃 Serata</h2>
-      <p class="dice-sub">Si gioca dal vivo, passandovi questo telefono. Sorsi piccoli: deve durare la serata, non il bicchiere.</p>
-      <div class="ser-names"><input maxlength="14" autocomplete="off"><span>e</span><input maxlength="14" autocomplete="off"></div>
+      <p class="dice-sub">Si gioca a distanza, ognuno sul suo telefono, in chiamata o in videochiamata. Scegli un gioco: all'altra metà arriva l'invito in chat. Sorsi piccoli: deve durare la serata, non il bicchiere.</p>
+      <label class="ser-me"><span>Il tuo nome</span><input maxlength="14" autocomplete="off" placeholder="come ti chiama l'altra metà"></label>
+      ${live ? '<button class="ser-resume"></button>' : ''}
       <div class="ser-games"></div>
     </div>`;
-  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
-  ov.querySelectorAll('.ser-names input').forEach((i, k) => {
-    i.value = ser.names[k];
-    i.oninput = () => { ser.names[k] = i.value.trim().slice(0, 14) || (k ? 'Lei' : 'Lui'); serSave(); };
-  });
+  ov.querySelector('.dice-x').onclick = serClose;
+  const me = ov.querySelector('.ser-me input');
+  me.value = serMyName();
+  me.oninput = () => { try { localStorage.setItem(SER_ME_KEY, me.value.trim().slice(0, 14)); } catch {} };
+  if (live) {
+    const r = ov.querySelector('.ser-resume');
+    r.textContent = '▶ Rientra nella serata in corso · ' + live.emoji + ' ' + (ser.sess.state.title || live.name);
+    r.onclick = () => serJoin();
+  }
   const box = ov.querySelector('.ser-games');
   for (const kind of SERATA_ORDER) {
     const S = SERATA[kind], mine = ser.decks.filter(d => d.kind === kind);
@@ -7185,8 +7244,8 @@ function serHome() {
     g.innerHTML = `<b>${S.emoji} ${serEsc(S.name)}</b><span>${serEsc(S.rule)}</span><div class="ser-decks"></div>`;
     const decks = g.querySelector('.ser-decks');
     const chip = (label, fn, cls) => { const b = document.createElement('button'); b.className = 'ser-chip' + (cls ? ' ' + cls : ''); b.textContent = label; b.onclick = fn; decks.append(b); };
-    chip('▶ Standard', () => serPlay(kind, S.items, 'Standard'));
-    mine.forEach(d => chip('▶ ' + d.title, () => serPlay(kind, d.items, d.title)));
+    chip('▶ Standard', () => serStart(kind, S.items, S.name));
+    mine.forEach(d => chip('▶ ' + d.title, () => serStart(kind, d.items, d.title)));
     chip('✎', () => serDecksMenu(kind), 'edit');
     box.append(g);
   }
@@ -7250,128 +7309,205 @@ function serEdit(kind, deck, title, items) {
   ]));
 }
 
-// il gioco: carte pescate senza ripetere finché il mazzo non finisce, sorsi contati per giocatore
-function serPlay(kind, items, deckName) {
-  const S = SERATA[kind], ov = diceOv(), N = ser.names;
-  ser.sips = [0, 0]; ser.turn = 0;
-  let pile = [], card = '', rot = 0, spun = false;
-  const draw = () => { if (!pile.length) pile = serShuffle(items); card = pile.pop(); };
-  const other = () => 1 - ser.turn;
-  const sip = (who, n = 1) => {
-    const before = ser.sips[who];
-    ser.sips[who] += n;
-    navigator.vibrate?.(10);
-    if (Math.floor(ser.sips[who] / 10) > Math.floor(before / 10)) note(N[who] + ' è a ' + ser.sips[who] + ' sorsi: un bicchiere d\'acqua ci sta bene.');
-    paintTop();
-  };
+// chi sceglie il gioco apre la partita (sostituisce quella vecchia) e manda l'invito in chat
+async function serStart(kind, items, title) {
+  const S = SERATA[kind], me = state.side;
+  const list = (kind === 'ruota' ? items.slice(0, 12) : items.slice(0, 300)).map(x => String(x).slice(0, 200));
+  try {
+    const cur = await serFetch();
+    const names = { ...(cur?.state?.names || {}) };
+    if (serMyName()) names[me] = serMyName();
+    const st = {
+      kind, title, items: list, order: serShuffle(list.map((_, k) => k)), i: 0, turn: me,
+      sips: { a: 0, b: 0 }, names, done: { a: false, b: false }, pick: { a: null, b: null },
+      phase: 'card', pegno: null, n: null, spin: 0, started: Date.now(),
+    };
+    const { data, error } = await sb.from('drink_sessions')
+      .upsert({ brain_id: state.brain.id, state: st, ver: (cur?.ver || 0) + 1, updated_at: new Date().toISOString() })
+      .select();
+    if (error) throw error;
+    ser.sess = data?.[0] || { brain_id: state.brain.id, state: st, ver: (cur?.ver || 0) + 1 };
+    ser.rot = 0; ser.spinShown = 0;
+    await diceMsg({ body: '🥃 Serata: ' + S.name + (title && title !== S.name ? ' · ' + title : '') + '. Entra a giocare.', game: { k: 'serata', s: kind } });
+    ser.open = true;
+    serRoom();
+  } catch (e) { console.error(e); note('Serata non partita: ' + errIt(e)); }
+}
+async function serJoin() {
+  input.blur();
+  try { await serFetch(); } catch (e) { return note('Serata non disponibile: ' + errIt(e)); }
+  if (!ser.sess?.state?.kind) return serataOpen();
+  const me = state.side, nm = serMyName();
+  ser.spinShown = ser.sess.state.spin || 0;
+  ser.open = true;
+  diceOv().hidden = false;
+  serRoom();
+  if (nm && ser.sess.state.names?.[me] !== nm) serAct(st => { st.names = { ...(st.names || {}), [me]: nm }; });
+}
+const serInvite = m => m?.game?.k === 'serata';
+function serCard(m) {
+  const c = document.createElement('div');
+  c.className = 'dice-card';
+  c.setAttribute('role', 'button');
+  c.innerHTML = '<b></b><span></span>';
+  const S = SERATA[m.game.s] || SERATA.ruota;
+  c.querySelector('b').textContent = '🥃 Serata · ' + S.name;
+  c.querySelector('span').textContent = isMine(m) ? 'Invito mandato · tocca per rientrare' : 'Tocca per entrare a giocare';
+  c.onclick = () => serJoin();
+  return c;
+}
+
+// la stanza di gioco, ridisegnata a ogni mossa (nostra o dell'altra metà)
+function serRoom() {
+  const row = ser.sess, ov = diceOv();
+  if (!row?.state) return serHome();
+  const st = row.state, S = SERATA[st.kind] || SERATA.ruota, me = state.side, ot = serOther(me);
+  const N = s => serName(st, s);
+  const inCall = typeof callOn === 'function' && callOn();
   ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in ser-play">
-      <button class="ser-backlink">‹ Serata</button>
-      <div class="ser-top"><button data-w="0"></button><button data-w="1"></button></div>
+      <div class="ser-head"><button class="ser-backlink">‹ Giochi</button><span class="ser-callbar"></span></div>
+      <div class="ser-top"><button class="mine"></button><span class="theirs"></span></div>
       <p class="ser-turn"></p>
       <div class="ser-stage"></div>
       <div class="ser-acts"></div>
       <p class="dice-note ser-foot"></p>
     </div>`;
-  ov.querySelector('.dice-x').onclick = () => { ov.hidden = true; ov.innerHTML = ''; };
-  ov.querySelector('.ser-backlink').onclick = serHome;
-  ov.querySelector('.ser-foot').textContent = S.name + ' · ' + deckName + ' · tocca un nome per aggiungere un sorso';
-  const paintTop = () => ov.querySelectorAll('.ser-top button').forEach(b => {
-    const w = +b.dataset.w;
-    b.textContent = N[w] + ' 🥃 ' + ser.sips[w];
-    b.classList.toggle('on', ['bf', 'ib', 'ruota'].includes(kind) && w === ser.turn);
-  });
-  ov.querySelectorAll('.ser-top button').forEach(b => b.onclick = () => sip(+b.dataset.w));
-  const stage = ov.querySelector('.ser-stage'), acts = ov.querySelector('.ser-acts'), turn = ov.querySelector('.ser-turn');
-  const buttons = list => {
-    acts.replaceChildren(...list.map(([label, fn, cls]) => {
-      const b = document.createElement('button');
-      b.textContent = label; b.className = cls || ''; b.onclick = fn;
-      return b;
-    }));
-  };
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = serClose;
+  ov.querySelector('.ser-backlink').onclick = () => { ser.open = false; serataOpen(); };
+  // la chiamata: se è in corso, l'altra metà in piccolo; altrimenti i pulsanti per chiamare
+  const cb = ov.querySelector('.ser-callbar');
+  if (inCall) {
+    const hasVid = call.remote?.getVideoTracks?.().some(t => t.readyState === 'live');
+    if (hasVid) {
+      const v = document.createElement('video');
+      v.className = 'ser-pip'; v.muted = true; v.playsInline = true; v.autoplay = true;
+      v.srcObject = call.remote; v.play?.().catch(() => {});
+      v.onclick = serClose;
+      cb.append(v);
+    }
+    const b = document.createElement('button'); b.textContent = '((·)) Chiamata'; b.onclick = serClose; cb.append(b);
+  } else {
+    [['📞', false], ['📹', true]].forEach(([lab, vid]) => {
+      const b = document.createElement('button'); b.textContent = lab; b.setAttribute('aria-label', vid ? 'Videochiama' : 'Chiama');
+      b.onclick = () => { serClose(); callStart(vid); };
+      cb.append(b);
+    });
+  }
+  const mine = ov.querySelector('.ser-top .mine');
+  mine.textContent = N(me) + ' 🥃 ' + (st.sips?.[me] || 0) + ' ＋';
+  mine.onclick = () => serAct(s => { s.sips[me] = (s.sips[me] || 0) + 1; });
+  ov.querySelector('.ser-top .theirs').textContent = N(ot) + ' 🥃 ' + (st.sips?.[ot] || 0);
+  const turnTxt = ov.querySelector('.ser-turn'), stage = ov.querySelector('.ser-stage'), acts = ov.querySelector('.ser-acts');
+  ov.querySelector('.ser-foot').textContent = S.name + (st.title && st.title !== S.name ? ' · ' + st.title : '') + ' · tocca il tuo nome se hai bevuto un sorso in più';
+  const buttons = list => acts.replaceChildren(...list.map(([label, fn, cls]) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.className = cls || '';
+    if (fn) b.onclick = () => { acts.querySelectorAll('button').forEach(x => { x.disabled = true; }); fn(); };
+    else b.disabled = true;
+    return b;
+  }));
+  const wait = txt => { const p = document.createElement('p'); p.className = 'ser-wait'; p.textContent = txt; acts.replaceChildren(p); };
   const showCard = (pre, text) => {
     stage.innerHTML = '<div class="yn-card ser-card"><div>' + (pre ? '<em></em>' : '') + '<b></b></div></div>';
     if (pre) stage.querySelector('em').textContent = pre;
     stage.querySelector('b').textContent = text;
   };
-  const next = flip => { if (flip) ser.turn = other(); step(); };
-  const step = () => {
-    paintTop();
-    turn.textContent = '';
-    if (kind === 'nhm') {
-      draw(); showCard(S.pre, card);
-      const done = [false, false];
-      const tog = (w, b) => { done[w] = !done[w]; b.classList.toggle('sel', done[w]); if (done[w]) sip(w); else { ser.sips[w]--; paintTop(); } };
+  const card = st.items[st.order?.[st.i] ?? 0] || '—';
+  const turn = st.turn, judge = serOther(turn);
+  if (st.kind === 'nhm') {
+    showCard(S.pre, card);
+    turnTxt.textContent = N(ot) + (st.done?.[ot] ? ' l\'ha fatto e beve 🥃' : ': ancora niente');
+    buttons([
+      [st.done?.[me] ? '🥃 L\'ho fatto (tocca per annullare)' : '🥃 L\'ho fatto', () => serAct(s => { s.done[me] = !s.done[me]; s.sips[me] += s.done[me] ? 1 : -1; }), 'alt' + (st.done?.[me] ? ' sel' : '')],
+      ['Prossima carta', () => serAct(s => serNext(s)), 'main'],
+    ]);
+  } else if (st.kind === 'pp') {
+    showCard(S.pre, card);
+    const pm = st.pick?.[me], po = st.pick?.[ot];
+    if (!pm) {
+      turnTxt.textContent = 'Indica in segreto chi dei due. ' + (po ? N(ot) + ' ha già scelto.' : '');
       buttons([
-        ['🥃 ' + N[0] + ' l\'ha fatto', e => tog(0, e.currentTarget), 'alt'],
-        ['🥃 ' + N[1] + ' l\'ha fatto', e => tog(1, e.currentTarget), 'alt'],
-        ['Prossima carta', () => next(), 'main'],
+        ['Io', () => serAct(s => { if (s.pick[me]) return false; s.pick[me] = me; if (s.pick[ot] && s.pick[ot] !== me) { s.sips.a++; s.sips.b++; } }), 'main'],
+        [N(ot), () => serAct(s => { if (s.pick[me]) return false; s.pick[me] = ot; if (s.pick[ot] && s.pick[ot] !== ot) { s.sips.a++; s.sips.b++; } }), 'main'],
       ]);
-    } else if (kind === 'pp') {
-      draw(); showCard(S.pre, card);
-      turn.textContent = 'Al tre, indicate chi.';
-      buttons([
-        ['Siamo d\'accordo', () => next(), 'main'],
-        ['Non d\'accordo: bevete tutti e due', () => { sip(0); sip(1); next(); }, 'alt'],
-      ]);
-    } else if (kind === 'bf') {
-      draw(); showCard('', card);
-      turn.textContent = 'Tocca a ' + N[ser.turn];
-      buttons([
-        ['Fatto', () => next(true), 'main'],
-        ['Preferisco bere due sorsi', () => { sip(ser.turn, 2); next(true); }, 'alt'],
-      ]);
-    } else if (kind === 'ib') {
-      draw(); showCard('', card);
-      turn.textContent = N[ser.turn] + ', rispondi pensando a ' + N[other()] + '. ' + N[other()] + ' giudica.';
-      buttons([
-        ['Indovinato', () => {
-          const pegno = serShuffle(SERATA.bf.items)[0];
-          turn.textContent = 'Indovinato. Pegno per ' + N[other()] + ':';
-          showCard('', pegno);
-          buttons([
-            ['Fatto', () => next(true), 'main'],
-            [N[other()] + ' preferisce bere due sorsi', () => { sip(other(), 2); next(true); }, 'alt'],
-          ]);
-        }, 'main'],
-        ['Sbagliato: ' + N[ser.turn] + ' beve', () => { sip(ser.turn); next(true); }, 'alt'],
-      ]);
+    } else if (!po) {
+      turnTxt.textContent = 'Hai scelto. Aspetta ' + N(ot) + '…';
+      wait('');
     } else {
-      const slices = items.slice(0, 12), count = slices.length;
-      turn.textContent = 'Tocca a ' + N[ser.turn];
-      stage.innerHTML = wheelHtml(count) + '<div class="ser-res"></div>' + diceListHtml(slices, 0);
-      diceFillList(stage, slices);
-      const w = stage.querySelector('.wheel-svg');
-      w.style.transform = `rotate(${rot}deg)`;
-      spun = false;
-      buttons([['Gira la ruota', e => {
-        if (spun) return;
-        spun = true; e.currentTarget.disabled = true;
-        const n = 1 + Math.floor(Math.random() * count);
-        rot = (Math.floor(rot / 360) + 6) * 360 + wheelAngle(n, count);
-        navigator.vibrate?.([20, 60, 20, 60, 30]);
-        w.style.transition = 'transform 4s cubic-bezier(.12,.6,.12,1)';
-        requestAnimationFrame(() => { w.style.transform = `rotate(${rot}deg)`; });
-        setTimeout(() => {
-          navigator.vibrate?.(15);
-          stage.querySelectorAll('.dice-list li').forEach((li, k) => li.classList.toggle('won', k + 1 === n));
-          const res = stage.querySelector('.ser-res');
-          res.innerHTML = '<div class="dice-prize"><em></em><b></b></div>';
-          res.querySelector('em').textContent = N[ser.turn] + ', è uscito il ' + n;
-          res.querySelector('b').textContent = slices[n - 1];
-          const m = slices[n - 1].match(/^(un|due|tre|\d)\s+sors/i);
-          const k = m ? ({ un: 1, due: 2, tre: 3 }[m[1].toLowerCase()] || +m[1]) : 0;
-          buttons([
-            ...(k ? [['🥃 ' + N[ser.turn] + ' beve ' + (k === 1 ? 'un sorso' : k + ' sorsi'), () => { sip(ser.turn, k); next(true); }, 'main']] : []),
-            ['Fatto · passa a ' + N[other()], () => next(true), k ? 'alt' : 'main'],
-          ]);
-        }, 4200);
-      }, 'main']]);
+      const who = s => (s === me ? 'te' : N(ot));
+      turnTxt.textContent = pm === po ? 'D\'accordo: avete indicato tutti e due ' + who(pm) + '.' : 'Non d\'accordo: tu hai indicato ' + who(pm) + ', ' + N(ot) + ' ha indicato ' + (po === ot ? 'sé' : 'te') + '. Bevete tutti e due 🥃';
+      buttons([['Prossima carta', () => serAct(s => serNext(s)), 'main']]);
     }
-  };
-  ov.hidden = false;
-  step();
+  } else if (st.kind === 'bf') {
+    showCard('', card);
+    turnTxt.textContent = turn === me ? 'Tocca a te' : 'Tocca a ' + N(turn);
+    if (turn === me) buttons([
+      ['Fatto', () => serAct(s => serNext(s, true)), 'main'],
+      ['Preferisco bere due sorsi', () => serAct(s => { s.sips[me] += 2; serNext(s, true); }), 'alt'],
+    ]);
+    else wait('Guarda ' + N(turn) + ': fa il pegno o beve due sorsi.');
+  } else if (st.kind === 'ib') {
+    if (st.phase === 'pegno') {
+      showCard('', st.pegno || '—');
+      turnTxt.textContent = 'Indovinato. Pegno per ' + (judge === me ? 'te' : N(judge)) + ':';
+      if (judge === me) buttons([
+        ['Fatto', () => serAct(s => serNext(s, true)), 'main'],
+        ['Preferisco bere due sorsi', () => serAct(s => { s.sips[me] += 2; serNext(s, true); }), 'alt'],
+      ]);
+      else wait('Aspetta che ' + N(judge) + ' paghi il pegno.');
+    } else {
+      showCard('', card);
+      if (turn === me) { turnTxt.textContent = 'Tocca a te: rispondi ad alta voce pensando a ' + N(ot) + '.'; wait(N(ot) + ' decide se hai indovinato.'); }
+      else {
+        turnTxt.textContent = N(turn) + ' risponde pensando a te. Giudichi tu.';
+        buttons([
+          ['Indovinato', () => serAct(s => { s.phase = 'pegno'; s.pegno = serShuffle(SERATA.bf.items)[0]; }), 'main'],
+          ['Sbagliato: ' + N(turn) + ' beve', () => serAct(s => { s.sips[s.turn]++; serNext(s, true); }), 'alt'],
+        ]);
+      }
+    }
+  } else {
+    const slices = st.items, count = slices.length;
+    turnTxt.textContent = turn === me ? 'Tocca a te' : 'Tocca a ' + N(turn);
+    stage.innerHTML = wheelHtml(count) + '<div class="ser-res"></div>' + diceListHtml(slices, 0);
+    diceFillList(stage, slices);
+    const w = stage.querySelector('.wheel-svg');
+    const spun = st.phase === 'spun' && st.n;
+    const fresh = spun && st.spin !== ser.spinShown;
+    if (spun && !fresh) ser.rot = ser.rot || wheelAngle(st.n, count);
+    w.style.transform = `rotate(${ser.rot}deg)`;
+    const result = () => {
+      stage.querySelectorAll('.dice-list li').forEach((li, k) => li.classList.toggle('won', k + 1 === st.n));
+      const res = stage.querySelector('.ser-res');
+      res.innerHTML = '<div class="dice-prize"><em></em><b></b></div>';
+      res.querySelector('em').textContent = (turn === me ? 'Per te' : 'Per ' + N(turn)) + ', è uscito il ' + st.n;
+      res.querySelector('b').textContent = slices[st.n - 1];
+      const m = slices[st.n - 1].match(/^(un|due|tre|\d)\s+sors/i);
+      const k = m ? ({ un: 1, due: 2, tre: 3 }[m[1].toLowerCase()] || +m[1]) : 0;
+      if (turn === me) buttons([
+        ...(k ? [['🥃 Bevo ' + (k === 1 ? 'un sorso' : k + ' sorsi'), () => serAct(s => { s.sips[me] += k; serNext(s, true); }), 'main']] : []),
+        ['Fatto · passa a ' + N(ot), () => serAct(s => serNext(s, true)), k ? 'alt' : 'main'],
+      ]);
+      else wait('Guarda ' + N(turn) + '…');
+    };
+    if (!spun) {
+      if (turn === me) buttons([['Gira la ruota', () => serAct(s => { if (s.phase !== 'card') return false; s.n = 1 + Math.floor(Math.random() * s.items.length); s.spin = (s.spin || 0) + 1; s.phase = 'spun'; }), 'main']]);
+      else wait('Aspetta: gira ' + N(turn) + '.');
+    } else if (fresh) {
+      ser.spinShown = st.spin;
+      wait('Gira…');
+      ser.rot = (Math.floor(ser.rot / 360) + 6) * 360 + wheelAngle(st.n, count);
+      navigator.vibrate?.([20, 60, 20, 60, 30]);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        w.style.transition = 'transform 4s cubic-bezier(.12,.6,.12,1)';
+        w.style.transform = `rotate(${ser.rot}deg)`;
+      }));
+      clearTimeout(ser.spinTimer);
+      ser.spinTimer = setTimeout(() => { navigator.vibrate?.(15); if (ser.open && ser.sess?.state?.spin === st.spin) result(); }, 4200);
+    } else result();
+  }
 }
 
 boot();
