@@ -139,6 +139,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <form class="st-reply" id="st-reply"><input id="st-input" placeholder="Rispondi…" autocomplete="off" enterkeyhint="send"><button id="st-send" aria-label="Invia" hidden>↑</button></form>
 </div>
 
+<audio id="st-aud" preload="auto" playsinline loop></audio>
 <div class="story st-new" id="st-new" hidden>
   <div class="st-top">
     <button id="stn-cancel">Annulla</button>
@@ -152,8 +153,10 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
   <div class="st-stage" id="stn-stage"></div>
   <div class="st-lays edit" id="stn-lays"></div>
-  <div class="st-hint" id="stn-hint" hidden>Due dita per ingrandire · un dito per spostare</div>
+  <div class="st-hint" id="stn-hint" hidden>Due dita per ingrandire e ruotare · un dito per spostare</div>
   <div class="stn-trash" id="stn-trash" hidden>🗑</div>
+  <div class="stn-guide v" id="stn-gv" hidden></div>
+  <div class="stn-guide h" id="stn-gh" hidden></div>
   <textarea id="stn-text" maxlength="500" placeholder="Scrivi…"></textarea>
   <div class="ted" id="ted" hidden>
     <div class="ted-top"><button id="ted-align" class="ted-btn" aria-label="Allineamento"></button><button id="ted-style" class="ted-btn" aria-label="Sfondo del testo">A</button><span class="ted-sp"></span><button id="ted-ok" class="post">Fatto</button></div>
@@ -161,6 +164,14 @@ document.body.insertAdjacentHTML('afterbegin', `
     <div class="ted-row"><span>Testo</span><div class="ted-colors" id="ted-colors"></div></div>
     <div class="ted-row" id="ted-bgrow"><span>Sfondo</span><div class="ted-colors" id="ted-bgcolors"></div></div>
     <div class="ted-mid" id="ted-mid"><div id="ted-in" contenteditable="plaintext-only" data-ph="Scrivi…" autocapitalize="sentences"></div></div>
+    <div class="ted-size" id="ted-size" aria-label="Grandezza del testo"><i id="ted-knob"></i></div>
+  </div>
+  <div class="mus-sheet" id="mus-sheet" hidden>
+    <div class="mus-card">
+      <div class="mus-head"><input id="mus-q" type="search" placeholder="Cerca un brano o un artista" enterkeyhint="search" autocomplete="off" autocorrect="off"><button id="mus-x" type="button">Annulla</button></div>
+      <div class="mus-list" id="mus-list"><p class="mus-empty">Scrivi il titolo o l'artista</p></div>
+      <p class="mus-note">Anteprime di 30 secondi dal catalogo di Apple Music</p>
+    </div>
   </div>
   <div class="stk-sheet" id="stk-sheet" hidden>
     <div class="stk-card">
@@ -1427,7 +1438,7 @@ function gum(constraints) {
 }
 document.addEventListener('pointerdown', () => {
   try {
-    if (navigator.audioSession && !capturing() && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
+    if (navigator.audioSession && !capturing() && $('#st-aud').paused && navigator.audioSession.type !== 'ambient') navigator.audioSession.type = 'ambient';
     actx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
   } catch { /* niente audio */ }
@@ -4038,30 +4049,109 @@ $('#b-arc-back').addEventListener('click', () => { arc.sel = null; $('#s-archive
 /* ---------- storie: 24 ore, poi spariscono dal server ---------- */
 const ST_COLORS = ['#e9675f', '#2f5d4a', '#2b2933', '#c9963b', '#3f5f8f', '#7b4f8e'];
 const ST_MS = 5000;
-const ST_MUSIC_MS = 30000;   // con la musica la storia resta di più: il tempo di un ascolto
-// il lettore di Spotify sotto le barre; toccarlo ferma il conto alla rovescia
+const ST_MUSIC_MS = 15000;   // con la musica, come su Instagram: 15 secondi di canzone
+
+/* --- musica delle storie: anteprime di 30 secondi dal catalogo di Apple (iTunes), senza account.
+   Si suonano con un solo <audio>, sbloccato dal primo tocco (su iPhone serve). I brani di Spotify
+   delle storie di prima restano un'etichetta che apre Spotify. */
+const AUD_SILENT = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+const mu = { prev: new Map(), q: 0, playing: null };
+const muArt = u => (u || '').replace(/\/\d+x\d+bb\./, '/600x600bb.');
+const muRef = ref => /^itunes\/(\d+)$/.exec(ref || '')?.[1] || null;
+function itJsonp(url) {
+  return new Promise((res, rej) => {
+    const cb = 'hbIt' + Math.random().toString(36).slice(2);
+    const sc = document.createElement('script');
+    const done = v => { delete window[cb]; sc.remove(); clearTimeout(t); v instanceof Error ? rej(v) : res(v); };
+    const t = setTimeout(() => done(new Error('timeout')), 9000);
+    window[cb] = j => done(j);
+    sc.onerror = () => done(new Error('rete'));
+    sc.src = url + '&callback=' + cb;
+    document.head.append(sc);
+  });
+}
+async function itGet(url) {
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(url, { signal: ctl.signal });
+    clearTimeout(t);
+    if (r.ok) return await r.json();
+  } catch { /* si riprova in un altro modo */ }
+  return itJsonp(url);
+}
+const muRow = x => ({ id: String(x.trackId), title: x.trackName, artist: x.artistName, art: muArt(x.artworkUrl100), prev: x.previewUrl });
+async function muSearch(q) {
+  const j = await itGet('https://itunes.apple.com/search?media=music&entity=song&limit=30&country=IT&term=' + encodeURIComponent(q));
+  const rows = (j?.results || []).filter(x => x.previewUrl && x.trackId).map(muRow);
+  rows.forEach(r => mu.prev.set(r.id, r.prev));
+  return rows;
+}
+async function muPreview(ref) {
+  const id = muRef(ref);
+  if (!id) return null;
+  if (mu.prev.has(id)) return mu.prev.get(id);
+  try {
+    const j = await itGet('https://itunes.apple.com/lookup?country=IT&id=' + id);
+    const u = j?.results?.[0]?.previewUrl || null;
+    if (u) mu.prev.set(id, u);
+    return u;
+  } catch { return null; }
+}
+const audMuted = () => { try { return localStorage.getItem('hb-st-mute') === '1'; } catch { return false; } };
+// va chiamato dentro un tocco: da lì in poi l'iPhone lascia suonare il lettore
+function audUnlock() {
+  const a = $('#st-aud');
+  if (a._ok) return;
+  a.src = AUD_SILENT;
+  a.play().then(() => { a._ok = true; if (a.src === AUD_SILENT) a.pause(); }).catch(() => {});
+}
+function audPlay(url, from0 = true) {
+  const a = $('#st-aud');
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* niente */ }
+  if (a.src !== url) a.src = url;
+  if (from0) try { a.currentTime = 0; } catch { /* niente */ }
+  a.muted = audMuted();
+  a.play().catch(() => {});
+  mu.playing = url;
+}
+function audStop() {
+  const a = $('#st-aud');
+  a.pause();
+  mu.playing = null;
+  try { if (navigator.audioSession && !capturing()) navigator.audioSession.type = 'ambient'; } catch { /* niente */ }
+}
+// in alto, sotto il nome: il titolo del brano e il pulsante per togliere l'audio
 function stMusicShow(s) {
   const box = $('#st-music');
   box.replaceChildren();
   box.hidden = !s?.music;
   $('#story').classList.toggle('has-music', !!s?.music);
-  if (!s?.music) return;
-  const f = document.createElement('iframe');
-  f.src = 'https://open.spotify.com/embed/' + s.music + '?utm_source=generator&theme=0';
-  f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
-  f.loading = 'eager';
-  f.title = s.music_title || 'Spotify';
-  const a = document.createElement('a');
-  a.href = spUrl(s.music);
-  a.target = '_blank';
-  a.rel = 'noopener';
-  a.textContent = 'Apri in Spotify';
-  a.onclick = () => stPause(true);
-  box.append(f, a);
+  if (!s?.music) return audStop();
+  const pill = document.createElement(muRef(s.music) ? 'div' : 'a');
+  pill.className = 'st-mpill';
+  pill.innerHTML = '<b>♪</b><span></span>';
+  pill.querySelector('span').textContent = s.music_title || 'Musica';
+  box.append(pill);
+  if (!muRef(s.music)) {
+    pill.href = spUrl(s.music); pill.target = '_blank'; pill.rel = 'noopener';
+    pill.onclick = () => stPause(true);
+    return audStop();
+  }
+  const mb = document.createElement('button');
+  mb.className = 'st-mute';
+  mb.type = 'button';
+  const paint = () => { mb.textContent = audMuted() ? '🔇' : '🔊'; mb.setAttribute('aria-label', audMuted() ? 'Attiva l\'audio' : 'Togli l\'audio'); };
+  paint();
+  mb.addEventListener('pointerdown', e => e.stopPropagation());
+  mb.onclick = e => {
+    e.stopPropagation();
+    try { localStorage.setItem('hb-st-mute', audMuted() ? '0' : '1'); } catch { /* niente */ }
+    $('#st-aud').muted = audMuted();
+    if (!audMuted() && $('#st-aud').paused && mu.playing) $('#st-aud').play().catch(() => {});
+    paint();
+  };
+  box.append(mb);
 }
-window.addEventListener('blur', () => {
-  setTimeout(() => { if (st.list && document.activeElement?.closest?.('#st-music')) stPause(true); }, 0);
-});
 const stAlive = s => Date.parse(s.expires_at) > Date.now();
 const theirStories = () => [...state.stories.values()].filter(s => stAlive(s) && s.side !== state.side)
   .sort((a, b) => a.created_at.localeCompare(b.created_at));
@@ -4204,6 +4294,8 @@ function stNew(file, quiet) {
 }
 function stnClose() {
   $('#st-new').hidden = true;
+  $('#mus-sheet').hidden = true;
+  audStop();
   $('#stn-stage').replaceChildren();
   if (stn.url) URL.revokeObjectURL(stn.url);
   stn.url = null; stn.file = null; stn.img = null; stn.edit = null;
@@ -4301,90 +4393,197 @@ function layAdd(l) {
   layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
   $('#stn-hint').hidden = true;
 }
+/* Dita sulla storia, come su Instagram: un solo gestore per testi, sticker e foto.
+   Il dito che tocca un livello (con un margine generoso) lo sposta; due dita vicino a un livello
+   lo ingrandiscono e lo ruotano, anche se nessuna delle due è proprio sopra; altrimenti si muove la foto.
+   Guide al centro e rotazione che si aggancia a 0° e 90°; cestino in basso. */
+const lg = { pts: new Map(), target: null, el: null, g: null, moved: false, snapX: false, snapY: false, snapR: false, justTapped: 0 };
 {
-  const box = $('#stn-lays'), trash = $('#stn-trash');
+  const root = $('#st-new'), box = $('#stn-lays'), trash = $('#stn-trash');
   const rect = () => $('#stn-stage').getBoundingClientRect();
-  const begin = () => {
-    const p = [...lay.pts.values()], l = lay.act;
-    if (p.length === 1) lay.g = { x: p[0].x, y: p[0].y, lx: l.x, ly: l.y };
-    else {
-      const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
-      lay.g = { d, a, s: l.s, r: l.r || 0, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, lx: l.x, ly: l.y };
+  const skip = t => t.closest('.st-top, .stn-tools, #ted, #stk-sheet, #mus-sheet, #stn-text, button, input, textarea, a, label');
+  const layHit = (x, y, pad) => {
+    const ds = [...box.children].reverse();
+    for (const d of ds) {
+      const r = d.getBoundingClientRect();
+      if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return d;
     }
+    return null;
   };
-  const add = (e, el) => {
-    try { el.setPointerCapture(e.pointerId); } catch {}
-    lay.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (lay.pts.size <= 2) begin();
+  const nearest = (x, y, max) => {
+    let best = null, bd = max;
+    for (const d of box.children) {
+      const r = d.getBoundingClientRect(), dd = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+      if (dd < bd) { bd = dd; best = d; }
+    }
+    return best;
   };
-  box.addEventListener('pointerdown', e => {
-    const d = e.target.closest('.lay');
-    if (!d || lay.act) return;
-    e.stopPropagation();
-    lay.act = d._l; lay.el = d; lay.moved = false;
+  const pick = d => {
+    lg.target = d._l; lg.el = d;
     // l'ultimo toccato va sopra gli altri
     lay.list = lay.list.filter(x => x !== d._l).concat(d._l);
     box.append(d);
     d.classList.add('drag');
-    add(e, d);
-  });
-  // con un dito già su un livello, il secondo dito ovunque lo ingrandisce e lo ruota
-  $('#st-new').addEventListener('pointerdown', e => {
-    if (!lay.act || lay.el.contains(e.target) || !$('#ted').hidden) return;
-    e.stopPropagation(); e.preventDefault();
-    add(e, lay.el);
-  }, true);
+  };
+  const begin = () => {
+    const p = [...lg.pts.values()];
+    if (lg.target === 'photo') {
+      const z = stnG.z;
+      lg.g = p.length >= 2
+        ? { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, s: z.s, x: z.x, y: z.y }
+        : { px: p[0].x, py: p[0].y, x: z.x, y: z.y };
+      return;
+    }
+    const l = lg.target;
+    if (!l) { lg.g = null; return; }
+    lg.g = p.length >= 2
+      ? { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, a: Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x),
+          s: l.s, r: l.r || 0, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, lx: l.x, ly: l.y }
+      : { px: p[0].x, py: p[0].y, lx: l.x, ly: l.y };
+  };
+  const guides = (gx, gy) => { $('#stn-gv').hidden = !gx; $('#stn-gh').hidden = !gy; };
+  const buzz = () => navigator.vibrate?.(8);
+  const down = e => {
+    if (e.button > 0 || !$('#ted').hidden || !$('#stk-sheet').hidden || !$('#mus-sheet').hidden || skip(e.target)) return;
+    if (lg.pts.size >= 2) { e.preventDefault(); e.stopPropagation(); return; }
+    e.preventDefault(); e.stopPropagation();
+    try { root.setPointerCapture(e.pointerId); } catch {}
+    lg.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    $('#stn-hint').hidden = true;
+    if (lg.pts.size === 1) {
+      lg.moved = false; lg.target = null; lg.el = null;
+      const d = layHit(e.clientX, e.clientY, 18);
+      if (d) pick(d); else if (stn.img) lg.target = 'photo';
+    } else if (!lg.moved || lg.target === null || lg.target === 'photo') {
+      // la seconda dita decide: vicino a un livello, si lavora sul livello
+      const p = [...lg.pts.values()], mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+      const d = layHit(mx, my, 48) || layHit(p[0].x, p[0].y, 36) || layHit(p[1].x, p[1].y, 36) || nearest(mx, my, 150);
+      if (d && d._l !== lg.target) { lg.el?.classList.remove('drag'); pick(d); }
+    }
+    if (lg.target && lg.target !== 'photo') root.classList.add('dragging');
+    begin();
+  };
   const move = e => {
-    if (!lay.pts.has(e.pointerId)) return;
-    lay.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const p = [...lay.pts.values()], l = lay.act, g = lay.g, r = rect();
+    if (!lg.pts.has(e.pointerId)) return;
+    e.preventDefault();
+    lg.pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = [...lg.pts.values()], g = lg.g, r = rect();
+    if (!g) return;
+    if (lg.target === 'photo') {
+      const z = stnG.z;
+      if (p.length >= 2 && g.d) {
+        const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, mx = (p[0].x + p[1].x) / 2, my = (p[0].y + p[1].y) / 2;
+        const ns = Math.max(1, Math.min(6, g.s * d / g.d));
+        // lo zoom resta centrato fra le dita
+        const cx = g.mx - (r.left + r.width / 2), cy = g.my - (r.top + r.height / 2);
+        z.x = cx - (cx - g.x) * (ns / g.s) + (mx - g.mx);
+        z.y = cy - (cy - g.y) * (ns / g.s) + (my - g.my);
+        z.s = ns;
+        lg.moved = true;
+      } else if (p.length === 1 && g.px !== undefined) {
+        const dx = p[0].x - g.px, dy = p[0].y - g.py;
+        if (Math.hypot(dx, dy) > 6) lg.moved = true;
+        if (!lg.moved) return;
+        z.x = g.x + dx; z.y = g.y + dy;
+      }
+      stnG.redraw(false);
+      return;
+    }
+    const l = lg.target;
+    if (!l) { if (p.length === 1 && Math.hypot(p[0].x - g.px, p[0].y - g.py) > 6) lg.moved = true; return; }
+    let snapR = false;
     if (p.length >= 2 && g.d) {
       const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, a = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
-      l.s = Math.max(0.3, Math.min(6, g.s * d / g.d));
-      l.r = g.r + (a - g.a);
+      l.s = Math.max(0.25, Math.min(8, g.s * d / g.d));
+      let rr = g.r + (a - g.a);
+      // a 0°, 90°, 180°, 270° si aggancia
+      const q = Math.round(rr / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(rr - q) < 0.07) { rr = q; snapR = true; }
+      l.r = rr;
       l.x = g.lx + ((p[0].x + p[1].x) / 2 - g.mx) / r.width;
       l.y = g.ly + ((p[0].y + p[1].y) / 2 - g.my) / r.height;
-      lay.moved = true;
-    } else if (p.length === 1 && g.x !== undefined) {
-      const dx = p[0].x - g.x, dy = p[0].y - g.y;
-      if (Math.hypot(dx, dy) > 6) lay.moved = true;
-      if (!lay.moved) return;
+      lg.moved = true;
+      trash.hidden = true;
+    } else if (p.length === 1 && g.px !== undefined) {
+      const dx = p[0].x - g.px, dy = p[0].y - g.py;
+      if (Math.hypot(dx, dy) > 6) lg.moved = true;
+      if (!lg.moved) return;
       l.x = g.lx + dx / r.width; l.y = g.ly + dy / r.height;
       // il cestino compare mentre si trascina e si accende quando ci si passa sopra
       trash.hidden = false;
       const t = trash.getBoundingClientRect();
-      trash.classList.toggle('hot', Math.hypot(p[0].x - (t.left + t.width / 2), p[0].y - (t.top + t.height / 2)) < 50);
+      const hot = Math.hypot(p[0].x - (t.left + t.width / 2), p[0].y - (t.top + t.height / 2)) < 56;
+      if (hot && !trash.classList.contains('hot')) buzz();
+      trash.classList.toggle('hot', hot);
+      lg.el.classList.toggle('dying', hot);
     }
+    // guide al centro: ci si aggancia a pochi pixel
+    const sx = Math.abs(l.x - 0.5) * r.width < 9, sy = Math.abs(l.y - 0.5) * r.height < 9;
+    if (sx) l.x = 0.5;
+    if (sy) l.y = 0.5;
+    if ((sx && !lg.snapX) || (sy && !lg.snapY) || (snapR && !lg.snapR)) buzz();
+    lg.snapX = sx; lg.snapY = sy; lg.snapR = snapR;
+    guides(sx, sy);
     l.x = Math.max(0.02, Math.min(0.98, l.x));
     l.y = Math.max(0.02, Math.min(0.98, l.y));
-    layPlace(lay.el, l);
+    layPlace(lg.el, l);
   };
-  const end = e => {
-    if (!lay.pts.delete(e.pointerId)) return;
-    if (lay.pts.size) return begin();
-    const l = lay.act, d = lay.el, drop = trash.classList.contains('hot');
-    d.classList.remove('drag');
+  const up = e => {
+    if (!lg.pts.delete(e.pointerId)) return;
+    try { root.releasePointerCapture(e.pointerId); } catch {}
+    if (lg.pts.size) return begin();
+    const l = lg.target, d = lg.el, drop = trash.classList.contains('hot'), tap = !lg.moved && e.type === 'pointerup';
+    root.classList.remove('dragging');
     trash.hidden = true; trash.classList.remove('hot');
-    lay.act = null; lay.el = null;
-    if (drop) {
-      navigator.vibrate?.(15);
-      if (l.t === 'music') return stnMusic(null);
-      lay.list = lay.list.filter(x => x !== l);
-      return layRender(box, lay.list, stnMusicInfo(), true);
+    guides(false, false);
+    lg.target = null; lg.el = null; lg.g = null; lg.snapX = lg.snapY = lg.snapR = false;
+    d?.classList.remove('drag', 'dying');
+    if (l && l !== 'photo') {
+      if (drop) {
+        navigator.vibrate?.(15);
+        if (l.t === 'music') return stnMusic(null);
+        lay.list = lay.list.filter(x => x !== l);
+        return layRender(box, lay.list, stnMusicInfo(), true);
+      }
+      if (tap && l.t === 'text') tedOpen(l);
+      else if (tap && l.t === 'music') $('#stn-mus').click();
+      return;
     }
-    if (!lay.moved && l.t === 'text') tedOpen(l);
+    if (!tap) return;
+    // tocco sul vuoto: senza foto si scrive un testo nuovo; con la foto si scrive la didascalia
+    if (stn.file || stn.edit?.file_path) { if (stn.img) $('#stn-text').focus(); }
+    else tedOpen(null);
   };
-  box.addEventListener('pointermove', move);
-  box.addEventListener('pointerup', end);
-  box.addEventListener('pointercancel', end);
-  box.addEventListener('touchmove', e => { if (lay.act) e.preventDefault(); }, { passive: false });
-  box.addEventListener('gesturestart', e => e.preventDefault());
+  root.addEventListener('pointerdown', down, true);
+  root.addEventListener('pointermove', move, true);
+  root.addEventListener('pointerup', up, true);
+  root.addEventListener('pointercancel', up, true);
+  root.addEventListener('touchmove', e => { if (lg.pts.size) e.preventDefault(); }, { passive: false });
+  ['gesturestart', 'gesturechange'].forEach(n => root.addEventListener(n, e => e.preventDefault()));
 }
 
 /* --- testo sopra la storia: carattere, allineamento, colore del testo e dello sfondo --- */
 const PALETTE = ['#ffffff', '#111111', '#e9675f', '#f5c542', '#f28c28', '#4cd07d', '#2f5d4a', '#4aa3ff', '#3f5f8f', '#b57cf6', '#ff8ac2', '#c9c3b8'];
 // l'ultimo stile usato resta per il testo successivo
-const ted = { l: null, c: '#ffffff', b: '#111111', st: 'plain', a: 'c', f: 'app' };
+const ted = { l: null, c: '#ffffff', b: '#111111', st: 'plain', a: 'c', f: 'app', s: 1 };
+// grandezza del testo: la barra a sinistra, come su Instagram (in alto più grande)
+const TED_MIN = 0.45, TED_MAX = 3;
+const tedSizeAt = k => TED_MIN * Math.pow(TED_MAX / TED_MIN, k);
+const tedSizeK = v => Math.log(v / TED_MIN) / Math.log(TED_MAX / TED_MIN);
+{
+  const bar = $('#ted-size');
+  let on = false;
+  const set = e => {
+    const r = bar.getBoundingClientRect();
+    const k = 1 - Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    ted.s = tedSizeAt(k);
+    tedPaint();
+  };
+  bar.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); on = true; try { bar.setPointerCapture(e.pointerId); } catch {} set(e); });
+  bar.addEventListener('pointermove', e => { if (on) { e.preventDefault(); set(e); } });
+  ['pointerup', 'pointercancel'].forEach(n => bar.addEventListener(n, () => { on = false; $('#ted-in').focus(); }));
+  bar.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+}
 function swatches(box, key) {
   const pick = c => { ted[key] = c; if (key === 'b' && ted.st === 'plain') ted.st = 'box'; tedPaint(); $('#ted-in').focus(); };
   box.replaceChildren(...PALETTE.map(c => {
@@ -4424,7 +4623,9 @@ const ALIGN_SVG = {
 function tedPaint() {
   const t = $('#ted-in');
   textLook(t, ted);
-  t.style.fontSize = Math.round(28 * (FONTS[ted.f] || FONTS.app).k) + 'px';
+  t.style.fontSize = Math.round(28 * (FONTS[ted.f] || FONTS.app).k * (ted.s || 1)) + 'px';
+  const kk = Math.max(0, Math.min(1, tedSizeK(ted.s || 1)));
+  $('#ted-knob').style.top = ((1 - kk) * 100) + '%';
   $('#ted-align').innerHTML = ALIGN_SVG[ted.a] || ALIGN_SVG.c;
   const sb = $('#ted-style');
   sb.className = 'ted-btn st-' + ted.st;
@@ -4449,9 +4650,9 @@ function tedOpen(l) {
     const old = (l.st === 'box' || l.st === 'soft') && !isHex(l.b);
     Object.assign(ted, {
       c: old ? (darkOn(l.c || '#ffffff') ? '#111111' : '#ffffff') : (l.c || '#ffffff'),
-      b: old ? (l.c || '#111111') : (l.b || ted.b), st: l.st || 'plain', a: l.a || 'c', f: l.f || 'app',
+      b: old ? (l.c || '#111111') : (l.b || ted.b), st: l.st || 'plain', a: l.a || 'c', f: l.f || 'app', s: l.s || 1,
     });
-  }
+  } else ted.s = 1;
   $('#ted-in').textContent = l?.text || '';
   $('#ted').hidden = false;
   $('#st-new').classList.add('editing');
@@ -4469,7 +4670,7 @@ function tedClose(save) {
   $('#st-new').classList.remove('editing');
   $('#ted-in').blur();
   if (save) {
-    const look = { c: ted.c, b: ted.b, st: ted.st, a: ted.a, f: ted.f };
+    const look = { c: ted.c, b: ted.b, st: ted.st, a: ted.a, f: ted.f, s: ted.s || 1 };
     if (ted.l && !text) lay.list = lay.list.filter(x => x !== ted.l);
     else if (ted.l) Object.assign(ted.l, { text }, look);
     else if (text) lay.list.push({ t: 'text', x: 0.5, y: stn.file || stn.edit?.file_path ? 0.4 : 0.5, s: 1, r: 0, text, ...look });
@@ -4482,10 +4683,6 @@ $('#ted-style').addEventListener('pointerdown', e => { e.preventDefault(); ted.s
 $('#ted-ok').onclick = () => tedClose(true);
 $('#ted').addEventListener('pointerdown', e => { if (e.target.id === 'ted' || e.target.classList.contains('ted-mid')) { e.preventDefault(); tedClose(true); } });
 $('#stn-aa').onclick = () => tedOpen(null);
-$('#st-new').addEventListener('click', e => {
-  if (stn.file || stn.edit?.file_path || !$('#ted').hidden || !$('#stk-sheet').hidden) return;
-  if (e.target.id === 'st-new' || e.target.id === 'stn-stage') tedOpen(null);
-});
 
 /* --- sticker --- */
 function stkOpen() {
@@ -4535,29 +4732,78 @@ async function spInfo(link) {
 }
 function stnMusic(m) {
   stn.music = m;
+  if (!m) audStop();
   $('#stn-mus').classList.toggle('on', !!m);
   lay.list = lay.list.filter(l => l.t !== 'music');
   if (m) lay.list.push({ t: 'music', x: 0.5, y: stn.file ? 0.3 : 0.42, s: stn.file ? 1 : 1.4, r: 0 });
   layRender($('#stn-lays'), lay.list, stnMusicInfo(), true);
 }
 const stnMusicInfo = () => stn.music ? { title: stn.music.title, art: stn.music.art } : null;
-$('#stn-mus').onclick = async () => {
-  if (stn.music) return pickMenu('Musica · ' + stn.music.title, [['Togli la musica', () => stnMusic(null), 'danger'], ['Annulla', null, 'dim']]);
-  stkClose();
-  const raw = (prompt('Incolla il link di Spotify\n(nell\'app: Condividi → Copia link)') || '').trim();
-  if (!raw) return;
-  const link = (raw.match(/https?:\/\/\S+/) || [raw])[0];
-  let ref = spParse(link);
-  const btn = $('#stn-mus');
-  btn.disabled = true;
-  // i link corti (spotify.link) li risolve Spotify stesso
-  const info = /spotify/i.test(link) ? await spInfo(ref ? spUrl(ref) : link) : null;
-  btn.disabled = false;
-  if (!ref && info?.iframe_url) ref = spParse(info.iframe_url);
-  if (!ref) return note('Non è un link di Spotify che riesco a leggere');
-  const art = /^https:\/\/[a-z0-9.-]+\.(spotifycdn\.com|scdn\.co)\//.test(info?.thumbnail_url || '') ? info.thumbnail_url : null;
-  stnMusic({ ref, title: (info?.title || 'Brano su Spotify').slice(0, 300), art });
+$('#stn-mus').onclick = () => {
+  audUnlock();
+  if (stn.music) return pickMenu('Musica · ' + stn.music.title, [
+    ['Cambia brano', () => musOpen()],
+    ['Togli la musica', () => stnMusic(null), 'danger'],
+    ['Annulla', null, 'dim'],
+  ]);
+  musOpen();
 };
+function musOpen() {
+  stkClose();
+  $('#mus-sheet').hidden = false;
+  const q = $('#mus-q');
+  q.value = '';
+  $('#mus-list').innerHTML = '<p class="mus-empty">Scrivi il titolo o l\'artista</p>';
+  q.focus();
+}
+function musClose() {
+  $('#mus-sheet').hidden = true;
+  $('#mus-q').blur();
+  // si ferma l'anteprima, e se c'è un brano scelto riparte quello
+  if (stn.music && muRef(stn.music.ref)) muPreview(stn.music.ref).then(u => { if (u && !$('#st-new').hidden) audPlay(u); });
+  else audStop();
+}
+async function musRun() {
+  const q = $('#mus-q').value.trim(), n = ++mu.q, list = $('#mus-list');
+  if (q.length < 2) { list.innerHTML = '<p class="mus-empty">Scrivi il titolo o l\'artista</p>'; return; }
+  list.innerHTML = '<p class="mus-empty">Cerco…</p>';
+  let rows;
+  try { rows = await muSearch(q); } catch (e) { console.error(e); rows = null; }
+  if (n !== mu.q) return;
+  if (!rows) { list.innerHTML = '<p class="mus-empty">Ricerca non riuscita: controlla la connessione</p>'; return; }
+  if (!rows.length) { list.innerHTML = '<p class="mus-empty">Nessun brano trovato</p>'; return; }
+  list.replaceChildren(...rows.map(r => {
+    const row = document.createElement('div');
+    row.className = 'mus-row';
+    row.innerHTML = '<img alt=""><div><b></b><span></span></div><button type="button" class="mus-play" aria-label="Ascolta">▶</button>';
+    row.querySelector('img').src = r.art.replace('600x600', '120x120');
+    row.querySelector('b').textContent = r.title;
+    row.querySelector('span').textContent = r.artist;
+    const pb = row.querySelector('.mus-play');
+    pb.onclick = e => {
+      e.stopPropagation();
+      const on = mu.playing === r.prev && !$('#st-aud').paused;
+      list.querySelectorAll('.mus-play').forEach(b => { b.textContent = '▶'; });
+      if (on) return audStop();
+      pb.textContent = '❚❚';
+      audPlay(r.prev);
+    };
+    row.onclick = () => {
+      stnMusic({ ref: 'itunes/' + r.id, title: (r.title + ' — ' + r.artist).slice(0, 300), art: r.art });
+      $('#mus-sheet').hidden = true;
+      $('#mus-q').blur();
+      audPlay(r.prev);
+    };
+    return row;
+  }));
+}
+{
+  let t = 0;
+  $('#mus-q').addEventListener('input', () => { clearTimeout(t); t = setTimeout(musRun, 350); });
+  $('#mus-q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); musRun(); } });
+  $('#mus-x').onclick = musClose;
+  $('#mus-sheet').addEventListener('click', e => { if (e.target.id === 'mus-sheet') musClose(); });
+}
 $('#stn-post').onclick = async () => {
   const body = $('#stn-text').value.trim();
   if (!stn.file && !stn.edit?.file_path && !body && !stn.music && !lay.list.length) return $('#stn-text').focus();
@@ -4614,6 +4860,8 @@ function openStories(mine) {
   $('#st-bars').replaceChildren(...list.map(() => { const b = document.createElement('i'); b.append(document.createElement('b')); return b; }));
   $('#story').classList.toggle('mine', mine);
   $('#story').hidden = false;
+  audUnlock();
+  list.forEach(s => { if (muRef(s.music)) muPreview(s.music); });
   input.blur();
   stShow();
 }
@@ -4643,6 +4891,7 @@ async function stShow() {
   st.el = null; st.dur = s.music ? ST_MUSIC_MS : ST_MS; st.paused = true;
   stZ.reset(false);
   stMusicShow(s);
+  if (muRef(s.music)) muPreview(s.music).then(u => { if (u && st.list?.[st.i] === s) { audPlay(u); if (st.held || !$('#st-more').hidden) $('#st-aud').pause(); } });
   stInfo();
   $('#st-save').textContent = arc.saved.has('story-' + s.id) ? 'Salvata ✓' : 'Salva';
   // livelli sopra la storia (le storie con musica di prima non li hanno: copertina in posizione di base)
@@ -4713,8 +4962,8 @@ function stTick() {
 }
 function stPause(on) {
   if (!st.list || st.paused === on) return;
-  if (on) { st.pausedAt = performance.now(); st.el?.pause?.(); }
-  else { st.t0 += performance.now() - (st.pausedAt || performance.now()); st.el?.play?.().catch(() => {}); }
+  if (on) { st.pausedAt = performance.now(); st.el?.pause?.(); if (mu.playing) $('#st-aud').pause(); }
+  else { st.t0 += performance.now() - (st.pausedAt || performance.now()); st.el?.play?.().catch(() => {}); if (mu.playing) $('#st-aud').play().catch(() => {}); }
   st.paused = on;
 }
 function stGo(d) {
