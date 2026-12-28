@@ -881,3 +881,8 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .dice-prize em{font-style:normal;font-size:13px;color:rgba(243,230,214,.6)}
 .dice-prize b{font-size:22px;line-height:1.25;color:#e0a458}
 .dice-fine[hidden],.dice-leave[hidden]{display:none}
+.dice-theme{width:100%;font:inherit;font-size:17px;line-height:1.35;color:#f3e6d6;background:rgba(255,255,255,.06);border:1px solid rgba(224,164,88,.35);border-radius:12px;padding:10px 12px;outline:none;resize:none;text-align:center}
+.dice-theme:focus{border-color:#e0a458}
+.dice-theme::placeholder{color:rgba(243,230,214,.35)}
+.dice-edit .dice-sub{font-size:13px;letter-spacing:.02em;margin-top:2px}
+
