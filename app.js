@@ -6168,6 +6168,8 @@ const DICE = {
   leave: 'Va bene così. Il dado ha tutto il tempo del mondo.',
 };
 const diceInvite = m => m?.game?.k === 'dice' && !m.game.of;
+// titolo e tema scritti da chi manda il gioco (se manca, quello di base)
+const diceT = m => (typeof m?.game?.t === 'string' && m.game.t.trim()) ? m.game.t.trim().slice(0, 120) : DICE.title;
 // le vincite scritte da chi ha mandato il gioco
 const diceP = m => {
   const p = m?.game?.p;
@@ -6188,7 +6190,8 @@ function diceCard(m) {
   const c = document.createElement('div');
   c.className = 'dice-card';
   c.setAttribute('role', 'button');
-  c.innerHTML = '<b>🎲 ' + DICE.title + '</b><span></span>';
+  c.innerHTML = '<b></b><span></span>';
+  c.querySelector('b').textContent = '🎲 ' + diceT(m);
   c.onclick = () => {
     const cur = state.messages.get(m.id);
     const r = cur && diceRes(cur.id);
@@ -6225,12 +6228,14 @@ function diceSend() {
   ov.innerHTML = `
     <button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in dice-edit">
-      <h2>Le vincite</h2>
+      <h2>Il tuo gioco</h2>
+      <p class="dice-sub">Titolo e tema</p>
+      <textarea class="dice-theme" maxlength="120" rows="2" autocomplete="off"></textarea>
       <p class="dice-sub">Cosa c'è dietro ogni numero?</p>
       <div class="dice-rows">${[1, 2, 3, 4, 5, 6].map(n => `<div class="dice-row"><span class="dn">${n}</span><input class="pn" maxlength="90" enterkeyhint="${n < 6 ? 'next' : 'done'}" autocomplete="off"></div>`).join('')}</div>
       <div class="dice-acts"><button class="dice-take dice-send">Manda il gioco</button></div>
     </div>`;
-  const ins = [...ov.querySelectorAll('.pn')];
+  const ins = [...ov.querySelectorAll('.pn')], theme = ov.querySelector('.dice-theme');
   ins.forEach((x, k) => x.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); (ins[k + 1] || x).focus(); if (!ins[k + 1]) x.blur(); } }));
   ov.hidden = false;
   const close = () => { ov.hidden = true; ov.innerHTML = ''; };
@@ -6242,7 +6247,8 @@ function diceSend() {
     e.target.disabled = true;
     try {
       await ensureAuth();
-      const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, body: '🎲 ' + DICE.title + ' ' + DICE.invite, game: { k: 'dice', p } }).select().single();
+      const t = theme.value.replace(/\s+/g, ' ').trim().slice(0, 120);
+      const { data, error } = await sb.from('messages').insert({ brain_id: state.brain.id, body: '🎲 ' + (t || DICE.title) + (/[.!?…]$/.test(t || DICE.title) ? ' ' : '. ') + DICE.invite, game: t ? { k: 'dice', t, p } : { k: 'dice', p } }).select().single();
       if (error) throw error;
       state.messages.set(data.id, data);
       archive(data);
@@ -6250,7 +6256,7 @@ function diceSend() {
       close();
     } catch (err) { console.error(err); e.target.disabled = false; note('Invio non riuscito: ' + errIt(err)); }
   };
-  setTimeout(() => ins[0].focus(), 50);
+  setTimeout(() => theme.focus(), 50);
 }
 $('#b-dice').onclick = e => { e.stopPropagation(); $('#menu').hidden = true; diceSend(); };
 
@@ -6270,7 +6276,7 @@ function diceOpen(m) {
       <div class="dice-acts" hidden><button class="dice-take">Ritiro il premio</button><button class="dice-leave">Lo lascio lì</button></div>
       <p class="dice-msg" hidden></p>
     </div>`;
-  ov.querySelector('h2').textContent = DICE.title;
+  ov.querySelector('h2').textContent = diceT(m);
   ov.querySelector('.dice-sub').textContent = DICE.invite;
   ov.querySelector('.dice-fine').textContent = DICE.consent;
   ov.querySelector('.dice-prize em').textContent = 'È uscito il ' + n;
