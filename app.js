@@ -1091,6 +1091,9 @@ function buildMsg(m) {
   } else if (serInvite(m)) {
     el.classList.add('dicemsg');
     el.append(serCard(m));
+  } else if (quizInvite(m)) {
+    el.classList.add('dicemsg');
+    el.append(quizCard(m));
   } else if (m.body) {
     const t = document.createElement('div');
     t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-res' : '');
@@ -1178,6 +1181,7 @@ function updateMeta(el, m) {
   if (m.once) updateOnce(el, m);
   if (diceInvite(m)) diceCardPaint(el, m);
   if (ynInvite(m)) ynCardPaint(el, m);
+  if (quizInvite(m)) quizCardPaint(el, m);
   if (m.game?.act === 'ask') diceAskPaint(el, m);
   updateReacts(el, m);
   const bubble = el.querySelector('.bubble');
@@ -6368,6 +6372,8 @@ $('#b-dice').onclick = e => {
     ['🎟️ Gratta e vinci', () => diceSend('scratch')],
     ['🎡 Ruota', () => diceSend('wheel')],
     ['✅ Sì · no · forse', () => ynStart()],
+    ['❓ Quiz di coppia', () => quizStart()],
+    ['🫙 Barattolo', () => jarOpen()],
     ['🥃 Serata · giochi da bere', () => serataOpen()],
     ['ℹ️ Come si gioca', () => gamesInfo()],
     ['Annulla', null, 'dim'],
@@ -7439,7 +7445,7 @@ function serEdit(kind, deck, title, items, back) {
       <h2>${S.emoji} ${serEsc(S.name)}</h2>
       <p class="dice-sub">Nome del mazzo</p>
       <input class="ser-title" maxlength="60" autocomplete="off">
-      <p class="dice-sub">${wheel ? 'Uno spicchio per riga, da 4 a 12' : 'Una carta per riga'}${S.pre ? ' · ogni carta comincia con «' + serEsc(S.pre) + '»' : ''}</p>
+      <p class="dice-sub">${S.note ? serEsc(S.note) : wheel ? 'Uno spicchio per riga, da 4 a 12' : 'Una carta per riga'}${S.pre ? ' · ogni carta comincia con «' + serEsc(S.pre) + '»' : ''}</p>
       <textarea class="ser-items" rows="14" autocomplete="off"></textarea>
       <p class="dice-note ser-count"></p>
       <div class="dice-acts"><button class="dice-take ser-save">Salva</button>${deck ? '<button class="dice-leave ser-del">Elimina mazzo</button>' : ''}<button class="dice-leave ser-back">Annulla</button></div>
@@ -7707,6 +7713,22 @@ const GAMES_INFO = [
     'Si pescano a caso dieci idee piccanti, senza ripetere quelle già uscite.',
     'Ognuno risponde in segreto, una carta alla volta: Sì, Forse o No.',
     'Quando avete risposto tutti e due si vedono solo le idee dove avete detto sì entrambi. I no e i forse non li vede nessuno.',
+  ] },
+  { id: 'quiz', t: '❓ Quiz di coppia', p: [
+    'Otto domande pescate a caso, con risposte a scelta. Per ognuna rispondi prima per te, poi provi a indovinare cosa risponderà l\'altra metà.',
+    'Le risposte restano segrete finché non avete finito tutti e due. Poi vedete il punteggio di ognuno, quante risposte avete dato uguali e il dettaglio domanda per domanda.',
+    'Le domande si cambiano con "✎ Le domande": una per riga, con le risposte separate da | (esempio: Mare o montagna?|Mare|Montagna).',
+  ] },
+  { id: 'jar', t: '🫙 Barattolo', p: [
+    'Ognuno riempie un barattolo per l\'altra metà: desideri, promesse, coupon ("una cena cucinata da me", "un massaggio di mezz\'ora").',
+    'L\'altra metà vede solo quanti bigliettini ci sono, mai cosa c\'è scritto. Quando vuole ne pesca uno a caso: in chat arriva "Ho pescato dal barattolo: …", così chi l\'ha scritto sa cosa deve mantenere.',
+    'Con ✨ Un\'idea l\'app propone un bigliettino già scritto; con ✎ Le idee le cambi o ne aggiungi di vostre.',
+  ] },
+  { id: 'oggi', t: '☀️ Oggi', p: [
+    'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
+    'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
+    'Messaggio a orario: lo scrivi adesso e arriva in chat all\'ora che scegli, con la notifica. Fino ad allora lo vedi solo tu e puoi annullarlo.',
+    'Con ✎ in alto personalizzi carte, temi e frasi: se create mazzi vostri, sostituiscono quelli standard.',
   ] },
   { id: 'serata', t: '🥃 Serata · giochi da bere', p: [
     'Si gioca a distanza, ognuno sul suo telefono, di solito in chiamata o in videochiamata. La partita è una sola e si aggiorna in tempo reale su tutti e due.',
@@ -8222,5 +8244,309 @@ $('#b-oggi-edit').onclick = () => pickMenu('Personalizza', [
   ['⏰ Idee per i messaggi a orario', () => serDecksMenu('orario', oggiOpen)],
   ['Annulla', null, 'dim'],
 ]);
+
+/* ---- Barattolo e quiz di coppia: idee e domande standard; i vostri mazzi in drink_decks (kind jar, quiz) */
+Object.assign(OGGI, {
+  jar: {
+    emoji: '🫙', name: 'Barattolo', pre: '',
+    rule: 'Riempi il barattolo per l\'altra metà con desideri, promesse e coupon. Lei ne pesca uno a sorpresa quando vuole, e tu dal suo.',
+    items: [
+      'Una cena cucinata da me, menù a tua scelta.',
+      'Un massaggio di mezz\'ora, dove decidi tu.',
+      'Una serata in cui scegli tutto tu: film, cibo, regole.',
+      'Un buono per svegliarti con la colazione a letto.',
+      'Una lettera scritta a mano, solo per te.',
+      'Un\'ora di coccole senza telefono.',
+      'Un vocale che ti leggo prima di dormire.',
+      'Un bacio lungo un minuto, la prossima volta che ci vediamo.',
+      'Un "sì" a una cosa che mi chiedi, senza discutere.',
+      'Una foto che sceglierai tu, quando vuoi.',
+      'Un weekend fuori organizzato da me.',
+      'Un ballo lento in cucina.',
+      'Una doccia insieme, senza fretta.',
+      'Una notte in cui comandi tu.',
+      'Un completo nuovo scelto da te, indossato per te.',
+      'Un pomeriggio a fare quello che ami tu.',
+      'Una passeggiata al tramonto mano nella mano.',
+      'Il bucato o i piatti: li faccio io per una settimana.',
+      'Un appuntamento come la prima volta, con tutto il batticuore.',
+      'Un massaggio ai piedi, quando lo chiedi.',
+      'Una playlist fatta solo per te.',
+      'Una giornata intera senza lamentele.',
+      'Un regalo a sorpresa, entro un mese.',
+      'Una videochiamata a orario inaspettato, solo per dirti una cosa.',
+      'Una fantasia raccontata a voce, la tua preferita.',
+      'Un picnic, anche sul pavimento di casa.',
+      'Una sera di giochi da bere, con i pegni scelti da te.',
+      'Una carezza sulla schiena finché non ti addormenti.',
+      'Un "ti chiedo scusa" valido anche quando ho ragione.',
+      'Un posto nuovo dove andare insieme, lo scegli tu.',
+      'Dieci complimenti di fila, guardandoti negli occhi.',
+      'Una serata in cui ti preparo il bagno.',
+      'Un selfie insieme per ogni stanza della casa.',
+      'Un risveglio con i baci.',
+      'Un giro in macchina senza meta, con la tua musica.',
+      'Una notte di film horror: ti stringo io.',
+      'Una mattina in cui non metti la sveglia, ci penso io.',
+      'Un cocktail preparato da me, con nome inventato per te.',
+      'Un\'istantanea scelta da te, quando vuoi.',
+      'Un abbraccio lungo finché non dici basta.',
+    ],
+  },
+  quiz: {
+    emoji: '❓', name: 'Quiz di coppia', pre: '',
+    rule: 'Otto domande pescate a caso. Rispondi per te e prova a indovinare cosa risponderà l\'altra metà. Alla fine vedete quanto vi conoscete.',
+    note: 'Una domanda per riga, poi le risposte separate da |  Esempio: Mare o montagna?|Mare|Montagna',
+    items: [
+      'Mare o montagna?|Mare|Montagna',
+      'Colazione dolce o salata?|Dolce|Salata',
+      'Serata ideale?|Divano e film|Cena fuori|Festa con amici',
+      'Caffè o tè?|Caffè|Tè|Nessuno dei due',
+      'Luce accesa o spenta?|Accesa|Spenta|Una lampada',
+      'Mattiniero o nottambulo?|Mattiniero|Nottambulo',
+      'Il regalo più gradito?|Un oggetto|Un viaggio|Un\'esperienza|Una lettera',
+      'Doccia o vasca?|Doccia|Vasca',
+      'Cosa ti attrae per primo?|Gli occhi|Il sorriso|La voce|Le mani',
+      'In vacanza preferisci?|Città d\'arte|Spiaggia|Natura e silenzio',
+      'Musica in macchina?|A tutto volume|Bassa|Silenzio',
+      'Più romantico o più passionale?|Romantico|Passionale|Dipende dalla sera',
+      'Il momento migliore per fare l\'amore?|Mattina|Pomeriggio|Notte',
+      'Gelosia: quanto?|Per niente|Un pochino|Parecchio',
+      'Pizza preferita?|Margherita|Diavola|Capricciosa|Bianca',
+      'Film preferito per una serata insieme?|Commedia|Thriller|Romantico|Horror',
+      'Pigiama o niente?|Pigiama|Niente|Una maglietta',
+      'Messaggi o vocali?|Messaggi|Vocali|Chiamate',
+      'Coccole: quante?|Sempre|Ogni tanto|Solo a letto',
+      'Cosa trovi più sexy dell\'altra metà?|La voce|Lo sguardo|Le mani|Il profumo',
+      'Weekend ideale?|Tutto a letto|In giro|Con gli amici',
+      'Cane o gatto?|Cane|Gatto|Nessuno',
+      'Dolce preferito?|Tiramisù|Gelato|Cioccolato|Frutta',
+      'Il posto più audace in cui lo faresti?|In macchina|All\'aperto|In un hotel di lusso|A casa e basta',
+      'Vino, birra o cocktail?|Vino|Birra|Cocktail|Analcolico',
+      'Come ti piace essere svegliato?|Con un bacio|Col caffè|Lasciami dormire',
+      'Estate o inverno?|Estate|Inverno',
+      'Quale tra questi ti farebbe più piacere stasera?|Un massaggio|Una cena|Una sorpresa piccante',
+      'Lingerie preferita?|Nera|Rossa|Bianca|Nessuna',
+      'Viaggio dei sogni?|Giappone|Islanda|Caraibi|New York',
+      'Film o serie?|Film|Serie',
+      'Bacio preferito?|Lento|Rubato|Sul collo',
+      'Quanto tempo resisteresti senza vederci?|Una settimana|Un mese|Nemmeno un giorno',
+      'Il tuo superpotere ideale?|Volare|Teletrasporto|Leggere nel pensiero|Fermare il tempo',
+      'Prima uscita: dove saresti andato?|Cena|Aperitivo|Passeggiata|Cinema',
+      'Cosa ti fa ridere di più?|Le battute|Le figuracce|I video stupidi',
+      'La parte del corpo che preferisci dell\'altra metà?|Gli occhi|La bocca|La schiena|Le gambe',
+      'Sushi o carbonara?|Sushi|Carbonara',
+      'Hai mai pensato all\'altra metà in un momento poco adatto?|Sì, spesso|A volte|Mai, giuro',
+      'Prima cosa che fai la mattina?|Guardo il telefono|Caffè|Doccia|Resto a letto',
+      'Il tuo modo di dire "ti voglio"?|Con le parole|Con uno sguardo|Con le mani',
+      'In discoteca o in un locale tranquillo?|Discoteca|Locale tranquillo|A casa',
+      'Il tuo profumo preferito sulla pelle dell\'altra metà?|Il suo naturale|Un profumo|Il bagnoschiuma',
+      'Cosa non sopporti al mattino?|Il rumore|La luce|Chi parla troppo',
+      'Una sorpresa ideale?|Un biglietto nascosto|Un viaggio|Una cena|Un regalo',
+      'Ti piace essere guardato mentre ti spogli?|Sì|No|Dipende',
+      'Quanto dormi idealmente?|Meno di 7 ore|7-8 ore|Più di 9 ore',
+      'Fantasia: ruolo o sorpresa?|Gioco di ruolo|Sorpresa|Nessuna delle due',
+    ],
+  },
+});
+// mazzo in uso: i vostri (uniti) se ci sono, altrimenti lo standard
+const deckItems = kind => { const mine = ser.decks.filter(d => d.kind === kind).flatMap(d => d.items); return mine.length ? mine : OGGI[kind].items; };
+
+/* ---- 🫙 Barattolo */
+async function jarOpen() {
+  input.blur();
+  const ov = diceOv();
+  const close = () => { ov.hidden = true; ov.innerHTML = ''; };
+  ov.innerHTML = '<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in jar"><h2>🫙 Barattolo</h2><p class="dice-sub">Carico…</p></div>';
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = close;
+  let cnt, mine;
+  try {
+    await ensureAuth();
+    await serLoad().catch(() => {});
+    const [c, m] = await Promise.all([
+      sb.rpc('jar_count', { p_brain: state.brain.id }),
+      sb.from('jar_items').select('*').eq('brain_id', state.brain.id).is('drawn_at', null).order('created_at'),
+    ]);
+    if (c.error) throw c.error;
+    if (m.error) throw m.error;
+    cnt = c.data || { for_me: 0, mine: 0 }; mine = m.data || [];
+  } catch (e) { console.error(e); return note('Barattolo non disponibile: ' + errIt(e)); }
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in jar">
+      <h2>🫙 Barattolo</h2>
+      <div class="jar-draw"><div class="jar-pot">🫙<b></b></div><p class="dice-sub"></p><button class="dice-take jar-go">Pesca un bigliettino</button><div class="dice-prize jar-res" hidden><em>Hai pescato</em><b></b></div></div>
+      <div class="jar-mine">
+        <h3>Il tuo barattolo per l'altra metà</h3>
+        <p class="dice-note"></p>
+        <form class="jar-add"><textarea maxlength="300" rows="2" placeholder="Un desiderio, una promessa, un coupon…"></textarea>
+          <div class="og-chips"><button type="button" class="jar-idea">✨ Un'idea</button><button type="button" class="jar-edit">✎ Le idee</button></div>
+          <button class="dice-take">Metti nel barattolo</button></form>
+        <ul class="jar-list"></ul>
+      </div>
+    </div>`;
+  ov.querySelector('.dice-x').onclick = close;
+  const paint = () => {
+    ov.querySelector('.jar-pot b').textContent = cnt.for_me;
+    ov.querySelector('.jar-draw .dice-sub').textContent = cnt.for_me
+      ? (cnt.for_me === 1 ? 'C\'è un bigliettino' : 'Ci sono ' + cnt.for_me + ' bigliettini') + ' che l\'altra metà ha preparato per te.'
+      : 'Il barattolo che ti ha preparato l\'altra metà è vuoto, per ora.';
+    ov.querySelector('.jar-go').hidden = !cnt.for_me;
+    ov.querySelector('.jar-mine .dice-note').textContent = mine.length
+      ? 'Ci sono ' + mine.length + ' bigliettini ancora da pescare. Lei vede solo quanti sono, mai cosa c\'è scritto.'
+      : 'Vuoto. Scrivi qualcosa che le farà piacere pescare.';
+    const ul = ov.querySelector('.jar-list');
+    ul.replaceChildren(...mine.map(x => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><button aria-label="Togli">✕</button>';
+      li.querySelector('span').textContent = x.text;
+      li.querySelector('button').onclick = async () => {
+        const { error } = await sb.from('jar_items').delete().eq('id', x.id);
+        if (error) return note('Non tolto: ' + errIt(error));
+        mine = mine.filter(y => y !== x); cnt.mine = mine.length; paint();
+      };
+      return li;
+    }));
+  };
+  paint();
+  ov.querySelector('.jar-go').onclick = async e => {
+    e.target.disabled = true;
+    const pot = ov.querySelector('.jar-pot');
+    pot.classList.add('shake');
+    navigator.vibrate?.([15, 40, 15, 40, 15]);
+    try {
+      const [{ data, error }] = await Promise.all([sb.rpc('jar_draw', { p_brain: state.brain.id }), new Promise(r => setTimeout(r, 1100))]);
+      if (error) throw error;
+      pot.classList.remove('shake');
+      if (!data) { cnt.for_me = 0; paint(); return; }
+      cnt.for_me = Math.max(0, cnt.for_me - 1);
+      paint();
+      const res = ov.querySelector('.jar-res');
+      res.querySelector('b').textContent = data.text;
+      res.hidden = false;
+      ov.querySelector('.jar-go').hidden = true;
+    } catch (err) { console.error(err); pot.classList.remove('shake'); e.target.disabled = false; note('Non riuscito: ' + errIt(err)); }
+  };
+  const ta = ov.querySelector('.jar-add textarea');
+  ov.querySelector('.jar-idea').onclick = () => { const it = deckItems('jar'); ta.value = it[Math.floor(Math.random() * it.length)]; };
+  ov.querySelector('.jar-edit').onclick = () => serDecksMenu('jar', jarOpen);
+  ov.querySelector('.jar-add').onsubmit = async e => {
+    e.preventDefault();
+    const t = ta.value.trim().slice(0, 300);
+    if (!t) return ta.focus();
+    const { data, error } = await sb.from('jar_items').insert({ brain_id: state.brain.id, side: state.side, text: t }).select();
+    if (error) return note('Non aggiunto: ' + errIt(error));
+    ta.value = '';
+    mine.push(...(data || [])); cnt.mine = mine.length; paint();
+    note('Nel barattolo');
+  };
+}
+
+/* ---- ❓ Quiz di coppia */
+const quizInvite = m => m?.game?.k === 'quiz' && !m.game.of;
+const quizDone = id => [...state.messages.values()].filter(x => x.game?.k === 'quiz' && x.game.of === id && !isExpired(x));
+function quizParse(line) {
+  const p = String(line).split('|').map(x => x.trim()).filter(Boolean);
+  return p.length >= 3 ? { q: p[0].slice(0, 200), o: p.slice(1, 5).map(x => x.slice(0, 80)) } : null;
+}
+function quizCard(m) {
+  const c = document.createElement('div');
+  c.className = 'dice-card';
+  c.setAttribute('role', 'button');
+  c.innerHTML = '<b>❓ Quiz di coppia</b><span></span>';
+  c.onclick = () => { const cur = state.messages.get(m.id); if (cur) quizOpen(cur); };
+  return c;
+}
+function quizCardPaint(el, m) {
+  const c = el.querySelector('.dice-card');
+  if (!c) return;
+  const d = quizDone(m.id), me = d.some(isMine), other = d.some(x => !isMine(x));
+  c.querySelector('span').textContent = me && other ? 'Avete risposto tutti e due · tocca per il risultato'
+    : me ? 'Hai risposto · aspetta l\'altra metà' : other ? 'L\'altra metà ha risposto · tocca a te' : 'Rispondi per te e indovina l\'altra metà';
+}
+function quizStart() {
+  pickMenu('Quiz di coppia: otto domande. Rispondi per te e indovina cosa risponderà l\'altra metà.', [
+    ['Comincia', async () => {
+      try {
+        await ensureAuth();
+        await serLoad().catch(() => {});
+        const pool = serShuffle(deckItems('quiz').map(quizParse).filter(Boolean)).slice(0, 8);
+        if (pool.length < 3) return note('Servono almeno 3 domande valide nel mazzo');
+        const { data: r, error } = await sb.rpc('quiz_create', { p_brain: state.brain.id, p_qs: pool });
+        if (error) throw error;
+        const msg = await diceMsg({ body: '❓ Quiz di coppia: quanto mi conosci?', game: { k: 'quiz', r } });
+        quizOpen(msg);
+      } catch (err) { console.error(err); note('Non riuscito: ' + errIt(err)); }
+    }],
+    ['✎ Le domande', () => serDecksMenu('quiz', () => {})],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+async function quizOpen(m) {
+  input.blur();
+  let v;
+  try { const r = await sb.rpc('quiz_view', { p_round: m.game.r }); if (r.error) throw r.error; v = r.data; }
+  catch (e) { return note('Quiz non disponibile: ' + errIt(e)); }
+  const ov = diceOv();
+  const close = () => { ov.hidden = true; ov.innerHTML = ''; };
+  const shell = inner => {
+    ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button><div class="dice-in yn quiz">${inner}</div>`;
+    ov.querySelector('.dice-x').onclick = close;
+    ov.hidden = false;
+  };
+  const qs = v.qs || [];
+  if (v.mine) {
+    if (!v.other) return shell('<h2>❓ Quiz di coppia</h2><p class="dice-sub">Hai già risposto. Quando risponde anche l\'altra metà, qui trovi il risultato.</p>');
+    const me = v.mine, ot = v.other;
+    const mine = qs.reduce((n, _, k) => n + (me.guess[k] === ot.self[k] ? 1 : 0), 0);
+    const hers = qs.reduce((n, _, k) => n + (ot.guess[k] === me.self[k] ? 1 : 0), 0);
+    const same = qs.reduce((n, _, k) => n + (me.self[k] === ot.self[k] ? 1 : 0), 0);
+    shell(`<h2>❓ Risultato</h2><div class="quiz-score"><div><b>${mine}/${qs.length}</b><span>hai indovinato tu</span></div><div><b>${hers}/${qs.length}</b><span>ha indovinato l'altra metà</span></div></div>
+      <p class="dice-sub"></p><ol class="quiz-res"></ol>`);
+    ov.querySelector('.dice-sub').textContent = same === qs.length ? 'Avete risposto uguale a tutto. Inquietante.' : same === 0 ? 'Nessuna risposta uguale: opposti che si attraggono.' : 'Avete risposto uguale a ' + same + ' domande su ' + qs.length + '.';
+    ov.querySelector('.quiz-res').replaceChildren(...qs.map((q, k) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<b></b><span class="a"></span><span class="b"></span>';
+      li.querySelector('b').textContent = q.q;
+      li.querySelector('.a').textContent = 'Tu: ' + (q.o[me.self[k]] ?? '—') + (me.guess[k] === ot.self[k] ? '  ·  l\'hai indovinata ✓' : '  ·  avevi detto ' + (q.o[me.guess[k]] ?? '—'));
+      li.querySelector('.b').textContent = 'L\'altra metà: ' + (q.o[ot.self[k]] ?? '—') + (ot.guess[k] === me.self[k] ? '  ·  ti ha indovinato ✓' : '  ·  pensava ' + (q.o[ot.guess[k]] ?? '—'));
+      return li;
+    }));
+    return;
+  }
+  const self = [], guess = [];
+  let k = 0, phase = 'self';
+  const step = () => {
+    if (k >= qs.length) return finish();
+    const q = qs[k];
+    shell(`<p class="dice-sub yn-prog">${k + 1} di ${qs.length} · ${phase === 'self' ? 'rispondi per te' : 'cosa risponderà l\'altra metà?'}</p>
+      <div class="yn-card"><b></b></div><div class="quiz-opts"></div>`);
+    ov.querySelector('.yn-card b').textContent = q.q;
+    ov.querySelector('.quiz-opts').replaceChildren(...q.o.map((o, i) => {
+      const b = document.createElement('button');
+      b.textContent = o;
+      b.className = phase === 'self' ? 's' : 'g';
+      b.onclick = () => {
+        navigator.vibrate?.(8);
+        if (phase === 'self') { self[k] = i; phase = 'guess'; }
+        else { guess[k] = i; phase = 'self'; k++; }
+        step();
+      };
+      return b;
+    }));
+  };
+  const finish = async () => {
+    shell('<h2>❓ Fatto</h2><p class="dice-sub">Mando le risposte…</p>');
+    try {
+      const { error } = await sb.rpc('quiz_answer', { p_round: m.game.r, p_self: self, p_guess: guess });
+      if (error) throw error;
+      const after = (await sb.rpc('quiz_view', { p_round: m.game.r })).data || {};
+      await diceMsg({ body: after.other ? '❓ Abbiamo risposto tutti e due: tocca il quiz per vedere il risultato.' : '❓ Ho risposto al quiz. Tocca a te.', game: { k: 'quiz', of: m.id, act: 'done' }, reply_to: m.id });
+      close();
+      quizOpen(m);
+    } catch (err) { console.error(err); note('Non riuscito: ' + errIt(err)); close(); }
+  };
+  step();
+}
 
 boot();
