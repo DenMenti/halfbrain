@@ -273,6 +273,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="call-cam">Video</button>
     <button id="call-flip">Gira</button>
     <button id="call-ser">🥃 Serata</button>
+    <button id="call-cine">🎬 Cinema</button>
     <button class="call-no" id="call-end">Chiudi</button>
   </div>
 </div>
@@ -679,6 +680,7 @@ function subscribe() {
       if (payload?.side && payload.side !== state.side) setTyping(!!payload.on);
     })
     .on('broadcast', { event: 'oggi' }, ({ payload }) => ogRemote(payload))
+    .on('broadcast', { event: 'cine' }, ({ payload }) => cineRemote(payload))
     .on('broadcast', { event: 'fave' }, ({ payload }) => {
       if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
     })
@@ -1094,6 +1096,9 @@ function buildMsg(m) {
   } else if (quizInvite(m)) {
     el.classList.add('dicemsg');
     el.append(quizCard(m));
+  } else if (cineInvite(m)) {
+    el.classList.add('dicemsg');
+    el.append(cineCard(m));
   } else if (m.body) {
     const t = document.createElement('div');
     t.className = 'bubble' + (m.game?.k === 'dice' ? ' dice-res' : '');
@@ -5729,6 +5734,7 @@ $('#call-cam').onclick = async () => {
   callPaintCtl();
 };
 $('#call-ser').onclick = () => serJoin();
+$('#call-cine').onclick = () => cineOpen();
 $('#call-flip').onclick = async () => {
   const old = call.local?.getVideoTracks()[0];
   if (!old) return;
@@ -6375,6 +6381,7 @@ $('#b-dice').onclick = e => {
     ['❓ Quiz di coppia', () => quizStart()],
     ['🫙 Barattolo', () => jarOpen()],
     ['🥃 Serata · giochi da bere', () => serataOpen()],
+    ['🎬 Cinema', () => cineOpen()],
     ['ℹ️ Come si gioca', () => gamesInfo()],
     ['Annulla', null, 'dim'],
   ]);
@@ -7724,6 +7731,14 @@ const GAMES_INFO = [
     'L\'altra metà vede solo quanti bigliettini ci sono, mai cosa c\'è scritto. Quando vuole ne pesca uno a caso: in chat arriva "Ho pescato dal barattolo: …", così chi l\'ha scritto sa cosa deve mantenere.',
     'Con ✨ Un\'idea l\'app propone un bigliettino già scritto; con ✎ Le idee le cambi o ne aggiungi di vostre.',
   ] },
+  { id: 'cine', t: '🎬 Cinema', p: [
+    'Per guardare lo stesso film o la stessa serie a distanza. Il film lo fa partire ognuno sul suo schermo (TV, computer, tablet, qualsiasi app): il telefono fa da telecomando in comune.',
+    'Apri 🎬 Cinema e manda l\'invito: quando anche l\'altra metà entra in sala, in alto lo vedi. Il titolo del film lo scrive uno dei due e compare a tutti e due.',
+    '▶ Partenza insieme: parte un conto alla rovescia di 3 secondi uguale sui due telefoni. Su PLAY premete play tutti e due.',
+    '⏸ Pausa: sull\'altro telefono compare "Pausa!" (e vibra, dove il telefono lo permette). Mettete in pausa, poi ripartite con ▶.',
+    'Se vi siete disallineati: in pausa, aprite "⏱ Riallinea il film" e scrivete tutti e due il minuto e i secondi a cui siete. L\'app dice a chi è avanti di quanto tornare indietro. Poi ▶ insieme.',
+    'Le faccine e le frasi veloci compaiono sullo schermo dell\'altra metà. Le frasi si cambiano con ✎. Durante una chiamata, il pulsante "🎬 Cinema" riporta in sala.',
+  ] },
   { id: 'oggi', t: '☀️ Oggi', p: [
     'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
     'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
@@ -8550,3 +8565,171 @@ async function quizOpen(m) {
 }
 
 boot();
+/* ---- 🎬 Cinema: il film lo guarda ciascuno sul suo schermo, l'app tiene il ritmo comune.
+   Tutto passa dal canale in tempo reale (evento 'cine'), niente sul database. */
+OGGI.cine = {
+  emoji: '🎬', name: 'Cinema · frasi veloci', pre: '',
+  rule: 'Frasi da mandare durante il film: compaiono sullo schermo dell\'altra metà.',
+  items: [
+    'Che scena!', 'Abbracciami.', 'Non ci posso credere.', 'Lo sapevo!', 'Ho paura.', 'Rifacciamolo noi.',
+    'Questo lo voglio.', 'Che noia…', 'Piango.', 'Vieni qui.', 'Guarda che faccia.', 'Bacio.',
+    'Ti somiglia.', 'Che musica.', 'Stop, popcorn.', 'Questa la rivediamo.', 'Ti penso.', 'Ok, ora ho caldo.',
+  ],
+};
+const CINE_EMO = ['😂', '🔥', '😱', '😍', '💋', '😢', '😴', '🍿'];
+const cine = { open: false, here: false, title: '', mark: null, other: null, cd: null, wake: null };
+function cineSend(t, extra = {}) { state.channel?.send({ type: 'broadcast', event: 'cine', payload: { t, side: state.side, ...extra } }).catch(() => {}); }
+async function cineWake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !cine.wake) cine.wake = await navigator.wakeLock.request('screen');
+    if (!on && cine.wake) { await cine.wake.release(); cine.wake = null; }
+  } catch { /* non supportato */ }
+}
+function cineOpen() {
+  input.blur();
+  const cur = $('#dice');
+  if (cine.open && cur?.querySelector('.cine')) { cur.hidden = false; cineSend('hello'); return; }
+  serLoad().catch(() => {});
+  const ov = diceOv();
+  cine.open = true; cine.here = false; cine.mark = null; cine.other = null;
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in cine">
+      <div class="ser-head"><span></span><span class="ser-callbar"></span></div>
+      <h2>🎬 Cinema</h2>
+      <p class="cine-who"></p>
+      <button class="dice-leave cine-inv">Invita l'altra metà in sala</button>
+      <input class="cine-title" maxlength="80" placeholder="Cosa guardate stasera?" autocomplete="off">
+      <div class="cine-big"><button class="dice-take cine-go">▶ Partenza insieme</button><button class="dice-leave cine-pause">⏸ Pausa</button></div>
+      <div class="cine-emo"></div>
+      <div class="cine-say"><select class="cine-ph"></select><button class="cine-ph-go">Manda</button><button class="cine-ph-edit" aria-label="Personalizza le frasi">✎</button></div>
+      <details class="cine-sync"><summary>⏱ Riallinea il film</summary>
+        <p class="dice-note">Mettete in pausa tutti e due, poi scrivete il minuto esatto a cui siete arrivati.</p>
+        <div class="cine-mark"><input class="cine-mm" inputmode="numeric" maxlength="3" placeholder="min"><b>:</b><input class="cine-ss" inputmode="numeric" maxlength="2" placeholder="sec"><button class="cine-mark-go">Invia</button></div>
+        <p class="cine-diff"></p>
+      </details>
+      <p class="dice-note">Il film guardatelo su TV, computer o tablet: il telefono fa da telecomando in comune. Lo schermo resta acceso finché sei qui.</p>
+      <div class="cine-cd" hidden></div>
+    </div>`;
+  ov.hidden = false;
+  const close = () => { cine.open = false; cineSend('bye'); cineWake(false); clearInterval(cine.cd); ov.hidden = true; ov.innerHTML = ''; };
+  ov.querySelector('.dice-x').onclick = close;
+  const hide = () => { ov.hidden = true; };
+  const cb = ov.querySelector('.ser-callbar');
+  if (typeof callOn === 'function' && callOn()) {
+    const b = document.createElement('button'); b.textContent = '((·)) Chiamata'; b.onclick = hide; cb.append(b);
+  } else {
+    [['📞', false], ['📹', true]].forEach(([lab, vid]) => {
+      const b = document.createElement('button'); b.textContent = lab; b.setAttribute('aria-label', vid ? 'Videochiama' : 'Chiama');
+      b.onclick = () => { hide(); callStart(vid); };
+      cb.append(b);
+    });
+  }
+  ov.querySelector('.cine-inv').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await diceMsg({ body: '🎬 Cinema' + (cine.title ? ': ' + cine.title : '') + '. Entra in sala.', game: { k: 'cine' } });
+      note('Invito mandato');
+    } catch (err) { e.target.disabled = false; note('Non riuscito: ' + errIt(err)); }
+  };
+  const title = ov.querySelector('.cine-title');
+  title.value = cine.title;
+  title.onchange = () => { cine.title = title.value.trim(); cineSend('title', { title: cine.title }); };
+  ov.querySelector('.cine-go').onclick = () => { const at = Date.now() + 4200; cineSend('go', { at }); cineCount(at, 'PLAY'); };
+  ov.querySelector('.cine-pause').onclick = () => { cineSend('pause'); cinePause(state.side); };
+  ov.querySelector('.cine-emo').replaceChildren(...CINE_EMO.map(e => {
+    const b = document.createElement('button'); b.textContent = e;
+    b.onclick = () => { cineSend('emo', { e }); cineFloat(e, false); navigator.vibrate?.(6); };
+    return b;
+  }));
+  const fillPh = () => {
+    const sel = ov.querySelector('.cine-ph');
+    if (!sel) return;
+    sel.replaceChildren(...deckItems('cine').map(p => { const o = document.createElement('option'); o.textContent = p; return o; }));
+  };
+  fillPh();
+  ov.querySelector('.cine-ph-go').onclick = () => { const t = ov.querySelector('.cine-ph').value; if (t) { cineSend('say', { text: t }); cineFloat(t, false, true); } };
+  ov.querySelector('.cine-ph-edit').onclick = () => serDecksMenu('cine', cineOpen);
+  ov.querySelector('.cine-mark-go').onclick = () => {
+    const mm = parseInt(ov.querySelector('.cine-mm').value || '0', 10), ss = parseInt(ov.querySelector('.cine-ss').value || '0', 10);
+    if (isNaN(mm) || isNaN(ss) || ss > 59) return note('Scrivi minuti e secondi');
+    cine.mark = mm * 60 + ss;
+    cineSend('mark', { s: cine.mark });
+    cineDiff();
+  };
+  cineSend('hello');
+  cineWake(true);
+  cinePaint();
+}
+function cinePaint() {
+  const el = document.querySelector('.cine-who');
+  if (el) el.textContent = cine.here ? 'L\'altra metà è in sala ✓' : 'L\'altra metà non è ancora in sala. Quando apre il Cinema lo vedi qui.';
+}
+function cineDiff() {
+  const el = document.querySelector('.cine-diff');
+  if (!el) return;
+  const fmt = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  if (cine.mark == null) { el.textContent = cine.other != null ? 'L\'altra metà è a ' + fmt(cine.other) + '. Scrivi il tuo minuto.' : ''; return; }
+  if (cine.other == null) { el.textContent = 'Tu sei a ' + fmt(cine.mark) + '. Aspetto il minuto dell\'altra metà…'; return; }
+  const d = cine.mark - cine.other;
+  el.textContent = Math.abs(d) <= 1 ? 'Siete allineati. Ripartite insieme con ▶.'
+    : d > 0 ? 'Sei avanti di ' + d + ' secondi: torna indietro a ' + fmt(cine.other) + ', poi ▶ insieme.'
+    : 'Sei indietro di ' + (-d) + ' secondi: vai avanti a ' + fmt(cine.other) + ', poi ▶ insieme.';
+}
+function cineCount(at, label) {
+  const box = document.querySelector('.cine-cd');
+  if (!box) return;
+  clearInterval(cine.cd);
+  box.hidden = false;
+  const tick = () => {
+    const left = Math.ceil((at - Date.now()) / 1000);
+    if (left > 0) { box.textContent = left; navigator.vibrate?.(30); return; }
+    box.textContent = label; navigator.vibrate?.([80, 40, 80]);
+    clearInterval(cine.cd);
+    setTimeout(() => { box.hidden = true; }, 1300);
+  };
+  tick();
+  cine.cd = setInterval(tick, 250);
+}
+function cinePause(who) {
+  const box = document.querySelector('.cine-cd');
+  if (!box) return;
+  clearInterval(cine.cd);
+  box.hidden = false;
+  box.innerHTML = '⏸ Pausa!<small></small>';
+  box.querySelector('small').textContent = who === state.side ? 'Hai chiesto la pausa' : 'L\'altra metà ha chiesto la pausa';
+  navigator.vibrate?.([120, 60, 120]);
+  setTimeout(() => { if (box.querySelector('small')) box.hidden = true; }, 3500);
+}
+function cineFloat(text, theirs, phrase) {
+  const ov = document.querySelector('.cine');
+  if (!ov) return;
+  const f = document.createElement('div');
+  f.className = 'cine-float' + (theirs ? ' theirs' : '') + (phrase ? ' phrase' : '');
+  f.textContent = text;
+  f.style.left = (phrase ? 8 + Math.random() * 25 : 15 + Math.random() * 60) + '%';
+  ov.append(f);
+  setTimeout(() => f.remove(), 3200);
+}
+function cineRemote(p) {
+  if (!p || p.side === state.side) return;
+  if (p.t === 'hello') { cine.here = true; if (cine.open) { cineSend('here', { title: cine.title }); cinePaint(); } return; }
+  if (p.t === 'here') { cine.here = true; if (p.title && !cine.title) { cine.title = p.title; const t = document.querySelector('.cine-title'); if (t) t.value = p.title; } cinePaint(); return; }
+  if (p.t === 'bye') { cine.here = false; cinePaint(); return; }
+  if (!cine.open) return;
+  if (p.t === 'title') { cine.title = p.title || ''; const t = document.querySelector('.cine-title'); if (t) t.value = cine.title; }
+  if (p.t === 'go') cineCount(p.at, 'PLAY');
+  if (p.t === 'pause') cinePause(p.side);
+  if (p.t === 'emo') { cineFloat(p.e, true); navigator.vibrate?.(10); }
+  if (p.t === 'say') { cineFloat(p.text, true, true); navigator.vibrate?.(15); }
+  if (p.t === 'mark') { cine.other = p.s; cineDiff(); }
+}
+document.addEventListener('visibilitychange', () => { if (cine.open && document.visibilityState === 'visible') cineWake(true); });
+const cineInvite = m => m?.game?.k === 'cine';
+function cineCard(m) {
+  const c = document.createElement('div');
+  c.className = 'dice-card';
+  c.setAttribute('role', 'button');
+  c.innerHTML = '<b>🎬 Cinema</b><span>Tocca per entrare in sala</span>';
+  c.onclick = () => cineOpen();
+  return c;
+}
