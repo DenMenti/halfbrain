@@ -99,6 +99,17 @@ document.body.insertAdjacentHTML('afterbegin', `
   <form class="lists-add" id="lists-add" hidden><input id="lists-in" maxlength="300" placeholder="Aggiungi…" enterkeyhint="send" autocomplete="off"><button>＋</button></form>
 </section>
 
+<section class="screen" id="s-oggi">
+  <header class="arc-head">
+    <button class="arc-back" id="b-oggi-back">‹ Chat</button>
+    <b>☀️ Oggi</b>
+    <button class="arc-back" id="b-oggi-edit" aria-label="Personalizza">✎</button>
+  </header>
+  <main>
+    <div class="lists oggi" id="oggi-box"></div>
+  </main>
+</section>
+
 <div class="cap-pick" id="cap-pick" hidden>
   <div class="cap-pick-head"><button id="cap-pick-x">Annulla</button><b>Dall'archivio</b>
     <div class="seg"><button id="cap-pick-saved" class="on">Salvati</button><button id="cap-pick-all">Tutte</button></div></div>
@@ -317,6 +328,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-avtest">Prova microfono e video</button>
     <button id="b-dice">🎮 Games</button>
     <button id="b-cap">Time capsule</button>
+    <button id="b-oggi">☀️ Oggi</button>
     <button id="b-lists">☰ Liste</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
@@ -666,6 +678,7 @@ function subscribe() {
   ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (payload?.side && payload.side !== state.side) setTyping(!!payload.on);
     })
+    .on('broadcast', { event: 'oggi' }, ({ payload }) => ogRemote(payload))
     .on('broadcast', { event: 'fave' }, ({ payload }) => {
       if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
     })
@@ -7408,18 +7421,19 @@ function serHome() {
     box.append(g);
   }
 }
-function serDecksMenu(kind) {
-  const S = SERATA[kind];
+function serDecksMenu(kind, back) {
+  const S = SERATA[kind] || OGGI[kind];
   pickMenu(S.name + ': i vostri mazzi', [
-    ['Personalizza lo standard', () => serEdit(kind, null, S.name + ' · nostro', S.items)],
-    ['Nuovo mazzo da zero', () => serEdit(kind, null, '', [])],
-    ...ser.decks.filter(d => d.kind === kind).map(d => ['✎ ' + d.title, () => serEdit(kind, d, d.title, d.items)]),
+    ['Personalizza lo standard', () => serEdit(kind, null, S.name + ' · nostro', S.items, back)],
+    ['Nuovo mazzo da zero', () => serEdit(kind, null, '', [], back)],
+    ...ser.decks.filter(d => d.kind === kind).map(d => ['✎ ' + d.title, () => serEdit(kind, d, d.title, d.items, back)]),
     ['Annulla', null, 'dim'],
   ]);
 }
 // una riga per carta (per la ruota: uno spicchio per riga, da 4 a 12)
-function serEdit(kind, deck, title, items) {
-  const S = SERATA[kind], ov = diceOv(), wheel = kind === 'ruota';
+function serEdit(kind, deck, title, items, back) {
+  const S = SERATA[kind] || OGGI[kind], ov = diceOv(), wheel = kind === 'ruota';
+  const done = () => { if (back) { ov.hidden = true; ov.innerHTML = ''; back(); } else serHome(); };
   ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
     <div class="dice-in ser-edit">
       <h2>${S.emoji} ${serEsc(S.name)}</h2>
@@ -7434,8 +7448,9 @@ function serEdit(kind, deck, title, items) {
   t.value = title; ta.value = items.join('\n');
   const count = () => { const n = serLines(ta.value).length; cnt.textContent = n + (wheel ? ' spicchi' : n === 1 ? ' carta' : ' carte') + (wheel && (n < 4 || n > 12) ? ' · ne servono da 4 a 12' : ''); };
   ta.oninput = count; count();
-  ov.querySelector('.dice-x').onclick = serHome;
-  ov.querySelector('.ser-back').onclick = serHome;
+  ov.hidden = false;
+  ov.querySelector('.dice-x').onclick = done;
+  ov.querySelector('.ser-back').onclick = done;
   ov.querySelector('.ser-save').onclick = async e => {
     const lines = serLines(ta.value), name = t.value.trim().slice(0, 60);
     if (!name) return note('Dai un nome al mazzo');
@@ -7452,7 +7467,7 @@ function serEdit(kind, deck, title, items) {
       if (error) throw error;
       await serLoad();
       note('Mazzo salvato');
-      serHome();
+      done();
     } catch (err) { console.error(err); e.target.disabled = false; note('Non salvato: ' + errIt(err)); }
   };
   ov.querySelector('.ser-del')?.addEventListener('click', () => pickMenu('Eliminare il mazzo «' + deck.title + '»? Sparisce anche per l\'altra metà.', [
@@ -7460,7 +7475,7 @@ function serEdit(kind, deck, title, items) {
       try {
         const { error } = await sb.from('drink_decks').delete().eq('id', deck.id);
         if (error) throw error;
-        await serLoad(); serHome();
+        await serLoad(); done();
       } catch (err) { console.error(err); note('Non eliminato: ' + errIt(err)); }
     }, 'danger'],
     ['Annulla', null, 'dim'],
@@ -7913,5 +7928,299 @@ $('#lists-add').onsubmit = async e => {
   lsRender();
   $('#lists-box').scrollTop = 1e9;
 };
+
+/* ---- Oggi: carta del giorno e caccia alla foto (uguali per tutti e due), messaggi a orario.
+   Mazzi standard qui; quelli vostri in drink_decks (kind carta, foto, orario). */
+const OGGI = {
+  carta: {
+    emoji: '🃏', name: 'Carta del giorno', pre: '',
+    rule: 'Ogni giorno la stessa carta per tutti e due. Rispondi quando vuoi: la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
+    items: [
+      'Qual è stato il momento più bello della tua giornata?',
+      'Una cosa che ti ha fatto pensare a me oggi.',
+      'Se stasera fossimo insieme, cosa faremmo per prima cosa?',
+      'Descrivi il nostro primo bacio in cinque parole.',
+      'Cosa ti manca di più di me in questo momento?',
+      'Un posto dove vorresti portarmi e non l\'hai mai detto.',
+      'Qual è la parte del mio corpo che ti viene in mente adesso?',
+      'Una canzone che oggi ti fa pensare a noi.',
+      'Raccontami un sogno che hai fatto di recente.',
+      'Cosa indossi in questo momento? Nei dettagli.',
+      'Una cosa che vorresti provare con me e non mi hai ancora chiesto.',
+      'Il complimento più bello che hai ricevuto da me.',
+      'Cosa ti ha fatto sorridere oggi?',
+      'Se potessi rubarmi per un\'ora adesso, dove mi porteresti?',
+      'Quando hai pensato a me oggi per la prima volta?',
+      'Una cosa di te che vorresti che conoscessi meglio.',
+      'Qual è il ricordo di noi che riguardi più spesso nella testa?',
+      'Dimmi una cosa che ti piace di come ti guardo.',
+      'Cosa ti farei stasera, secondo te?',
+      'Il tuo programma perfetto per una domenica con me.',
+      'Una piccola cosa che faccio e che ti fa impazzire.',
+      'Qual è la cosa più audace che hai pensato oggi?',
+      'Scegli tre parole per descrivere come ti senti adesso.',
+      'Cosa ti piacerebbe ricevere da me in chat stanotte?',
+      'Una sfida per oggi: mandami una foto di qualcosa che ti ricorda me.',
+      'Sfida: scrivimi a un orario strano una frase che non mi aspetto.',
+      'Sfida: mandami un vocale di dieci secondi, solo il tuo respiro e una parola.',
+      'Sfida: oggi indossa qualcosa che mi piace, e dimmi cosa.',
+      'Sfida: trova una canzone per noi due e mandamela.',
+      'Quale abitudine mia ti piacerebbe rubare?',
+      'In cosa siamo più bravi, noi due?',
+      'Una volta in cui ti ho sorpreso.',
+      'Se dovessi scegliere un profumo per me, quale sarebbe?',
+      'Quale parola ti piacerebbe sentirmi sussurrare?',
+      'Il bacio che ricordi meglio: dove eravamo?',
+      'Una cosa che vorresti dirmi ma di solito non dici.',
+      'Cosa ti calma nei momenti di agitazione?',
+      'Il nostro viaggio dei sogni, in una frase.',
+      'Quale mio messaggio ti ha fatto battere il cuore?',
+      'Qual è la cosa più tenera che vorresti fare con me stasera?',
+      'Cosa ti eccita di più: le parole, gli sguardi o le mani?',
+      'Il momento della giornata in cui mi vorresti accanto.',
+      'Se oggi fosse il nostro anniversario, cosa mi regaleresti?',
+      'Un difetto mio che in fondo ti piace.',
+      'Una fantasia leggera da raccontarmi, anche solo l\'inizio.',
+      'Descrivi la nostra prossima volta insieme, minuto per minuto.',
+      'Quando ti senti più desiderato o desiderata da me?',
+      'Una foto di te di oggi che non manderesti a nessun altro.',
+      'Dove vorresti un mio bacio in questo momento?',
+      'La cosa più bella che hai visto oggi.',
+      'Se potessi fermare il tempo per un momento con me, quale sceglieresti?',
+      'Raccontami il tuo risveglio di stamattina.',
+      'Cosa ti fa ridere di me?',
+      'Il vestito con cui ti piaccio di più.',
+      'Un posto di casa tua dove mi vorresti adesso.',
+      'Scrivimi la prima frase di una lettera d\'amore per me.',
+      'Cosa ti piacerebbe che facessimo più spesso?',
+      'Qual è la promessa che mi faresti oggi?',
+      'Sfida: stasera mandami una foto del tuo cuscino. Capirò.',
+      'Sfida: scrivimi tre cose che ti piacciono di me, senza ripeterne di vecchie.',
+      'Un desiderio piccolo e uno grande, per noi.',
+      'Il dettaglio di me che noti per primo.',
+      'Qual è il tuo modo preferito di farmi capire che mi vuoi?',
+      'Cosa farai stasera prima di dormire? Prometti di pensarmi?',
+      'Una parola per descrivere come ti faccio sentire.',
+      'Se oggi potessimo scambiarci di posto, cosa faresti nella mia giornata?',
+      'Il momento più piccante che ricordi di noi.',
+      'Cosa vorresti trovare nella mia borsa, o nelle mie tasche, domani?',
+      'Il tuo ricordo preferito di un nostro abbraccio.',
+      'Raccontami una cosa che oggi ti ha fatto arrabbiare: la ascolto.',
+      'Cosa ti fa sentire a casa quando sei con me?',
+      'Il nostro piatto, quello che mangeremmo insieme stasera.',
+      'Quale dei miei vocali conserveresti per sempre?',
+      'Cosa mi diresti adesso se fossi lì, all\'orecchio?',
+      'Una cosa nuova che hai scoperto su di te ultimamente.',
+      'La cosa più dolce che hai fatto per me e che forse non ho notato.',
+      'Sfida: oggi chiamami con un soprannome nuovo e spiegami perché.',
+      'Sfida: mandami un\'istantanea di un dettaglio che scegli tu.',
+      'Cosa ti piacerebbe che ti dicessi più spesso?',
+      'Se ti scrivessi una sola parola adesso, quale vorresti?',
+    ],
+  },
+  foto: {
+    emoji: '📸', name: 'Caccia alla foto', pre: '',
+    rule: 'Ogni giorno un tema uguale per tutti e due. Scatta la tua foto: quella dell\'altra metà si scopre quando le avete mandate entrambi.',
+    items: [
+      'Qualcosa di rosso.', 'La vista dalla tua finestra adesso.', 'Le tue mani.', 'Le tue labbra.', 'Dove sei in questo momento.',
+      'Una cosa che ti fa pensare a me.', 'Il tuo sorriso di oggi.', 'Qualcosa di morbido.', 'Le tue scarpe di oggi.', 'Il cielo sopra di te.',
+      'Qualcosa che hai mangiato oggi.', 'Il tuo angolo preferito di casa.', 'Un dettaglio del tuo collo.', 'La tua tazza o il tuo bicchiere.', 'Una luce che ti piace.',
+      'Qualcosa di vecchio che conservi.', 'I tuoi occhi.', 'Il tuo letto, così com\'è.', 'Un\'ombra.', 'Qualcosa di blu.',
+      'La tua spalla.', 'Un oggetto che vorresti regalarmi.', 'Cosa vedi abbassando lo sguardo.', 'Una scritta che hai incontrato oggi.', 'Il tuo profilo.',
+      'Qualcosa che profuma.', 'Il tuo riflesso, ovunque sia.', 'Un posto dove vorresti baciarmi.', 'La tua schiena.', 'Qualcosa di caldo.',
+      'Il primo oggetto a portata di mano.', 'Un fiore, una pianta, una foglia.', 'La tua strada.', 'Qualcosa di trasparente.', 'Il tuo ombelico.',
+      'Un dettaglio di quello che indossi.', 'Il tuo piede nudo.', 'Il tuo caffè.', 'Una cosa che ti fa ridere.', 'Qualcosa di dorato.',
+      'Il tuo viso al risveglio.', 'Un libro o una pagina.', 'Qualcosa di bagnato.', 'Il tuo tatuaggio, un neo o un segno tuo.', 'La tua tasca svuotata.',
+      'Un orologio.', 'Qualcosa a forma di cuore, anche per caso.', 'La tua faccia buffa.', 'Il tuo polso.', 'Un posto dove sei stato felice.',
+      'Qualcosa di nero.', 'Il tuo cuscino.', 'Un dettaglio piccante, a tua scelta.', 'La cosa più bella intorno a te.', 'Qualcosa di dolce.',
+      'La tua bocca che morde qualcosa.', 'Un\'ora precisa: le 22:22.', 'Qualcosa di geometrico.', 'Il tuo sguardo in camera, serio.', 'Una cosa che vorresti fare con me.',
+      'Le tue gambe.', 'Una finestra di notte.', 'Il tuo bagno, uno specchio, il vapore.', 'Qualcosa di nuovo.', 'La tua mano che tiene qualcosa.',
+      'Una cosa che ti rappresenta.', 'Qualcosa di verde.', 'Il tuo sorriso con gli occhi.', 'La tua pelle da vicino.', 'Un dettaglio che solo io capirei.',
+    ],
+  },
+  orario: {
+    emoji: '⏰', name: 'Messaggio a orario', pre: '',
+    rule: 'Scrivi adesso, arriva quando scegli tu. Fino a quell\'ora lo vedi solo tu e puoi annullarlo.',
+    items: [
+      'Buongiorno. Sei il primo pensiero di oggi.',
+      'Pausa caffè. Lo sto bevendo pensando a te.',
+      'In questo momento ti sto immaginando.',
+      'Ricordati di respirare. E di me.',
+      'Stasera ti voglio. Fine del messaggio.',
+      'Ti ho scritto questo ore fa. Ti pensavo già allora.',
+      'Se stai leggendo, sorridi. Ordine.',
+      'Sotto le coperte manca qualcuno.',
+      'Buonanotte. Sognami bene.',
+      'Indovina a cosa sto pensando. Suggerimento: a te, con pochi vestiti addosso.',
+      'Hai una faccia bellissima quando leggi i miei messaggi.',
+      'Messaggio programmato per farti battere il cuore. Funziona?',
+      'Sto contando le ore.',
+      'Questa giornata ha un difetto: non ci sei.',
+      'Ti mando un bacio. Dove lo decidi tu.',
+      'Ho voglia della tua voce.',
+      'Promemoria: ti appartengo.',
+      'Fra poco ti chiamo. O forse no. Tienimi un posto.',
+      'Ho appena immaginato le tue mani.',
+      'Se fossi lì adesso, non ti lascerei finire niente.',
+    ],
+  },
+};
+const og = { day: null, carta: null, foto: null, sched: [], open: false };
+const ogDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
+// il mazzo di oggi: i vostri mazzi (tutti insieme) se ce ne sono, altrimenti lo standard
+function ogDeck(kind) {
+  const mine = ser.decks.filter(d => d.kind === kind).flatMap(d => d.items);
+  return mine.length ? mine : OGGI[kind].items;
+}
+function ogPick(kind, day) {
+  const items = ogDeck(kind), n = Math.floor(Date.parse(day + 'T12:00:00Z') / 864e5);
+  return items[(n * (kind === 'foto' ? 7919 : 104729)) % items.length];
+}
+async function oggiOpen() {
+  $('#menu').hidden = true;
+  input.blur();
+  show('s-oggi');
+  og.open = true;
+  $('#oggi-box').innerHTML = '<p class="lists-empty">Carico…</p>';
+  try {
+    await ensureAuth();
+    await serLoad().catch(() => {});
+    og.day = ogDay();
+    const [c, f, s] = await Promise.all([
+      sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_prompt: ogPick('carta', og.day) }),
+      sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'foto', p_prompt: ogPick('foto', og.day) }),
+      sb.from('scheduled_msgs').select('*').eq('brain_id', state.brain.id).order('deliver_at'),
+    ]);
+    if (c.error) throw c.error;
+    if (f.error) throw f.error;
+    og.carta = c.data; og.foto = f.data; og.sched = s.data || [];
+  } catch (e) { console.error(e); $('#oggi-box').innerHTML = '<p class="lists-empty">Non caricato: ' + errIt(e) + '</p>'; return; }
+  oggiRender();
+}
+function ogSection(cls, title) {
+  const s = document.createElement('section');
+  s.className = 'og-sec ' + cls;
+  s.innerHTML = '<h3></h3>';
+  s.querySelector('h3').textContent = title;
+  return s;
+}
+function oggiRender() {
+  const box = $('#oggi-box');
+  box.replaceChildren();
+  // carta del giorno
+  const c = og.carta, sc = ogSection('og-carta', '🃏 Carta del giorno');
+  sc.insertAdjacentHTML('beforeend', '<p class="og-prompt"></p>');
+  sc.querySelector('.og-prompt').textContent = c.prompt;
+  if (c.mine) {
+    sc.insertAdjacentHTML('beforeend', '<div class="og-ans mine"><em>Tu</em><p></p></div>');
+    sc.querySelector('.og-ans.mine p').textContent = c.mine.text || '—';
+  } else {
+    sc.insertAdjacentHTML('beforeend', '<form class="og-form"><textarea maxlength="1000" rows="3" placeholder="La tua risposta…"></textarea><button>Rispondi</button></form>');
+    sc.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      const t = sc.querySelector('textarea').value.trim();
+      if (!t) return;
+      e.submitter && (e.submitter.disabled = true);
+      const { data, error } = await sb.rpc('day_answer', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_text: t, p_photo: null });
+      if (error) { if (e.submitter) e.submitter.disabled = false; return note('Non salvata: ' + errIt(error)); }
+      og.carta = data; ogPing(); oggiRender();
+    };
+  }
+  if (c.other) {
+    sc.insertAdjacentHTML('beforeend', '<div class="og-ans other"><em>L\'altra metà</em><p></p></div>');
+    sc.querySelector('.og-ans.other p').textContent = c.other.text || '—';
+  } else sc.insertAdjacentHTML('beforeend', `<p class="og-wait">${c.other_done ? 'L\'altra metà ha già risposto: rispondi per scoprirlo.' : c.mine ? 'L\'altra metà non ha ancora risposto.' : 'L\'altra metà non ha ancora risposto.'}</p>`);
+  box.append(sc);
+  // caccia alla foto
+  const f = og.foto, sf = ogSection('og-foto', '📸 Caccia alla foto');
+  sf.insertAdjacentHTML('beforeend', '<p class="og-prompt"></p><div class="og-pics"></div>');
+  sf.querySelector('.og-prompt').textContent = f.prompt;
+  const pics = sf.querySelector('.og-pics');
+  const pic = (who, path) => {
+    const d = document.createElement('figure');
+    d.innerHTML = '<img alt=""><figcaption></figcaption>';
+    d.querySelector('figcaption').textContent = who;
+    signedUrl(path).then(u => { if (u) { const im = d.querySelector('img'); im.src = u; im.onclick = () => openViewer(u, null); } });
+    pics.append(d);
+  };
+  if (f.mine?.photo) pic('Tu', f.mine.photo);
+  if (f.other?.photo) pic('L\'altra metà', f.other.photo);
+  if (!f.mine?.photo) {
+    sf.insertAdjacentHTML('beforeend', '<label class="og-shot">Scatta o scegli la foto<input type="file" accept="image/*" hidden></label>');
+    sf.querySelector('input').onchange = async e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      note('Carico la foto…');
+      try {
+        const path = await dicePutPhoto(file);
+        const { data, error } = await sb.rpc('day_answer', { p_brain: state.brain.id, p_day: og.day, p_kind: 'foto', p_text: '', p_photo: path });
+        if (error) throw error;
+        og.foto = data; ogPing(); oggiRender();
+      } catch (err) { console.error(err); note('Foto non caricata: ' + errIt(err)); }
+    };
+  }
+  if (!f.other) sf.insertAdjacentHTML('beforeend', `<p class="og-wait">${f.other_done ? 'L\'altra metà ha già mandato la sua: manda la tua per vederla.' : 'L\'altra metà non ha ancora mandato la sua.'}</p>`);
+  box.append(sf);
+  // messaggi a orario
+  const so = ogSection('og-orario', '⏰ Messaggio a orario');
+  so.insertAdjacentHTML('beforeend', `<form class="og-form"><textarea maxlength="4000" rows="3" placeholder="Scrivi adesso, arriva quando vuoi tu…"></textarea>
+    <div class="og-chips"><button type="button" data-k="idea">✨ Un'idea</button><button type="button" data-k="1h">Tra un'ora</button><button type="button" data-k="sera">Stasera 22:00</button><button type="button" data-k="domani">Domani 8:00</button></div>
+    <input type="datetime-local" class="og-when"><button>Programma</button></form><div class="og-list"></div>`);
+  const ta = so.querySelector('textarea'), when = so.querySelector('.og-when');
+  const pad = n => String(n).padStart(2, '0');
+  const setWhen = d => { when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  so.querySelectorAll('.og-chips button').forEach(b => b.onclick = () => {
+    const d = new Date();
+    if (b.dataset.k === 'idea') { const it = ogDeck('orario'); ta.value = it[Math.floor(Math.random() * it.length)]; return; }
+    if (b.dataset.k === '1h') d.setHours(d.getHours() + 1);
+    if (b.dataset.k === 'sera') { if (d.getHours() >= 22) d.setDate(d.getDate() + 1); d.setHours(22, 0, 0, 0); }
+    if (b.dataset.k === 'domani') { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); }
+    setWhen(d);
+  });
+  so.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const t = ta.value.trim(), at = when.value ? new Date(when.value) : null;
+    if (!t) return note('Scrivi il messaggio');
+    if (!at || isNaN(at) || at < Date.now() + 30000) return note('Scegli un orario nel futuro');
+    const { data, error } = await sb.from('scheduled_msgs').insert({ brain_id: state.brain.id, side: state.side, body: t, deliver_at: at.toISOString() }).select();
+    if (error) return note('Non programmato: ' + errIt(error));
+    og.sched.push(...(data || [])); og.sched.sort((x, y) => x.deliver_at < y.deliver_at ? -1 : 1);
+    note('Arriverà ' + at.toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+    oggiRender();
+  };
+  const list = so.querySelector('.og-list');
+  for (const m of og.sched.filter(x => new Date(x.deliver_at) > Date.now() - 60000)) {
+    const r = document.createElement('div');
+    r.className = 'og-item';
+    r.innerHTML = '<span><em></em><b></b></span><button aria-label="Annulla">✕</button>';
+    r.querySelector('em').textContent = new Date(m.deliver_at).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    r.querySelector('b').textContent = m.body;
+    r.querySelector('button').onclick = () => pickMenu('Annullare questo messaggio programmato?', [
+      ['Annulla il messaggio', async () => {
+        const { error } = await sb.from('scheduled_msgs').delete().eq('id', m.id);
+        if (error) return note('Non annullato: ' + errIt(error));
+        og.sched = og.sched.filter(x => x !== m); oggiRender();
+      }, 'danger'],
+      ['Tienilo', null, 'dim'],
+    ]);
+    list.append(r);
+  }
+  box.append(so);
+}
+// all'altra metà, se ha la pagina aperta, la carta si aggiorna da sola
+function ogPing() { state.channel?.send({ type: 'broadcast', event: 'oggi', payload: { side: state.side } }).catch(() => {}); }
+function ogRemote(p) {
+  if (!p || p.side === state.side || !og.open || !$('#s-oggi').classList.contains('active')) return;
+  Promise.all(['carta', 'foto'].map(k => sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: k, p_prompt: ogPick(k, og.day) })))
+    .then(([c, f]) => { if (c.data) og.carta = c.data; if (f.data) og.foto = f.data; oggiRender(); }).catch(console.error);
+}
+$('#b-oggi').onclick = e => { e.stopPropagation(); oggiOpen(); };
+$('#b-oggi-back').onclick = () => { og.open = false; openChat(); };
+$('#b-oggi-edit').onclick = () => pickMenu('Personalizza', [
+  ['🃏 Carte del giorno', () => serDecksMenu('carta', oggiOpen)],
+  ['📸 Temi delle foto', () => serDecksMenu('foto', oggiOpen)],
+  ['⏰ Idee per i messaggi a orario', () => serDecksMenu('orario', oggiOpen)],
+  ['Annulla', null, 'dim'],
+]);
 
 boot();
