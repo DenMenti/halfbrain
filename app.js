@@ -87,6 +87,18 @@ document.body.insertAdjacentHTML('afterbegin', `
   </main>
 </section>
 
+<section class="screen" id="s-lists">
+  <header class="arc-head">
+    <button class="arc-back" id="b-lists-back">‹ Chat</button>
+    <b id="lists-title">☰ Liste</b>
+    <button class="arc-back" id="b-lists-more" hidden>⋯</button>
+  </header>
+  <main>
+    <div class="lists" id="lists-box"></div>
+  </main>
+  <form class="lists-add" id="lists-add" hidden><input id="lists-in" maxlength="300" placeholder="Aggiungi…" enterkeyhint="send" autocomplete="off"><button>＋</button></form>
+</section>
+
 <div class="cap-pick" id="cap-pick" hidden>
   <div class="cap-pick-head"><button id="cap-pick-x">Annulla</button><b>Dall'archivio</b>
     <div class="seg"><button id="cap-pick-saved" class="on">Salvati</button><button id="cap-pick-all">Tutte</button></div></div>
@@ -305,6 +317,7 @@ document.body.insertAdjacentHTML('afterbegin', `
     <button id="b-avtest">Prova microfono e video</button>
     <button id="b-dice">🎮 Games</button>
     <button id="b-cap">Time capsule</button>
+    <button id="b-lists">☰ Liste</button>
     <button id="b-wrapped" hidden>Wrapped</button>
     <button id="b-st-new">Nuova storia</button>
     <button id="b-st-view" hidden>Guarda le storie</button>
@@ -656,6 +669,8 @@ function subscribe() {
     .on('broadcast', { event: 'fave' }, ({ payload }) => {
       if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
     })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'lists', filter: `brain_id=eq.${id}` }, p => lsRemote('lists', p))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'list_items', filter: `brain_id=eq.${id}` }, p => lsRemote('list_items', p))
     .on('presence', { event: 'sync' }, () => {
       // online se almeno un dispositivo dell'altra metà ha l'app aperta
       state.otherOnline = Object.values(ch.presenceState()).flat()
@@ -7691,5 +7706,189 @@ function gamesInfo(open) {
     box.append(d);
   }
 }
+
+/* ---- Liste in comune: più liste (film, posti, regali…), voci da spuntare, condivise in tempo reale */
+const ls = { lists: [], items: [], open: null, loaded: false };
+const LS_EMO = ['🎬', '📍', '🎁', '🛒', '✈️', '🍝', '📚', '🎵', '💡', '🔥', '🏠', '✨'];
+async function lsLoad() {
+  await ensureAuth();
+  const [a, b] = await Promise.all([
+    sb.from('lists').select('*').eq('brain_id', state.brain.id).order('created_at'),
+    sb.from('list_items').select('*').eq('brain_id', state.brain.id).order('created_at'),
+  ]);
+  if (a.error) throw a.error;
+  if (b.error) throw b.error;
+  ls.lists = a.data || []; ls.items = b.data || []; ls.loaded = true;
+}
+function lsRemote(table, p) {
+  if (!ls.loaded) return;
+  const arr = table === 'lists' ? ls.lists : ls.items;
+  const id = p.new?.id || p.old?.id;
+  const k = arr.findIndex(x => x.id === id);
+  if (p.eventType === 'DELETE') { if (k >= 0) arr.splice(k, 1); if (table === 'lists') ls.items = ls.items.filter(x => x.list_id !== id); }
+  else if (k >= 0) arr[k] = p.new; else arr.push(p.new);
+  if (table === 'lists' && p.eventType === 'DELETE' && ls.open === id) ls.open = null;
+  if ($('#s-lists').classList.contains('active')) lsRender();
+}
+async function lsOpen(listId) {
+  $('#menu').hidden = true;
+  input.blur();
+  show('s-lists');
+  ls.open = listId || null;
+  if (!ls.loaded) {
+    $('#lists-box').innerHTML = '<p class="lists-empty">Carico…</p>';
+    try { await lsLoad(); } catch (e) { console.error(e); $('#lists-box').innerHTML = '<p class="lists-empty">Liste non caricate: ' + errIt(e) + '</p>'; return; }
+  }
+  lsRender();
+}
+function lsRender() {
+  const box = $('#lists-box'), L = ls.lists.find(x => x.id === ls.open);
+  if (ls.open && !L) ls.open = null;
+  $('#lists-add').hidden = !L;
+  $('#b-lists-more').hidden = !L;
+  $('#b-lists-back').textContent = L ? '‹ Liste' : '‹ Chat';
+  $('#lists-title').textContent = L ? (L.emoji ? L.emoji + ' ' : '') + L.title : '☰ Liste';
+  box.replaceChildren();
+  if (!L) {
+    for (const l of ls.lists) {
+      const it = ls.items.filter(x => x.list_id === l.id), done = it.filter(x => x.done).length;
+      const b = document.createElement('button');
+      b.className = 'lists-card';
+      b.innerHTML = '<i></i><b></b><span></span>';
+      b.querySelector('i').textContent = l.emoji || '☰';
+      b.querySelector('b').textContent = l.title;
+      b.querySelector('span').textContent = it.length ? done + '/' + it.length : 'vuota';
+      b.onclick = () => { ls.open = l.id; lsRender(); };
+      box.append(b);
+    }
+    if (!ls.lists.length) box.insertAdjacentHTML('beforeend', '<p class="lists-empty">Nessuna lista. Creane una: film da vedere, posti dove andare, regali…</p>');
+    const n = document.createElement('button');
+    n.className = 'lists-new'; n.textContent = '＋ Nuova lista';
+    n.onclick = () => lsEditList(null);
+    box.append(n);
+    return;
+  }
+  const it = ls.items.filter(x => x.list_id === L.id);
+  const todo = it.filter(x => !x.done), done = it.filter(x => x.done);
+  const row = x => {
+    const r = document.createElement('div');
+    r.className = 'lists-item' + (x.done ? ' done' : '');
+    r.innerHTML = '<button class="lists-chk" aria-label="Spunta"></button><span></span>';
+    r.querySelector('span').textContent = x.text;
+    r.querySelector('.lists-chk').onclick = () => lsToggle(x);
+    r.querySelector('span').onclick = () => lsItemMenu(x);
+    return r;
+  };
+  todo.forEach(x => box.append(row(x)));
+  if (!it.length) box.insertAdjacentHTML('beforeend', '<p class="lists-empty">Lista vuota. Scrivi qui sotto la prima voce.</p>');
+  if (done.length) {
+    const h = document.createElement('div');
+    h.className = 'lists-sep';
+    h.innerHTML = '<span></span><button>Togli le spuntate</button>';
+    h.querySelector('span').textContent = 'Fatte · ' + done.length;
+    h.querySelector('button').onclick = () => pickMenu('Togliere le ' + done.length + ' voci spuntate? Spariscono anche per l\'altra metà.', [
+      ['Togli', async () => { const { error } = await sb.from('list_items').delete().in('id', done.map(x => x.id)); if (error) return note('Non riuscito: ' + errIt(error)); ls.items = ls.items.filter(x => !done.includes(x)); lsRender(); }, 'danger'],
+      ['Annulla', null, 'dim'],
+    ]);
+    box.append(h);
+    done.forEach(x => box.append(row(x)));
+  }
+}
+async function lsToggle(x) {
+  const on = !x.done;
+  x.done = on; x.done_side = on ? state.side : null;
+  navigator.vibrate?.(10);
+  lsRender();
+  const { error } = await sb.from('list_items').update({ done: on, done_side: x.done_side }).eq('id', x.id);
+  if (error) { x.done = !on; lsRender(); note('Non salvato: ' + errIt(error)); }
+}
+function lsItemMenu(x) {
+  pickMenu(x.text, [
+    ['Modifica', () => lsAsk('Modifica la voce', x.text, 300, async t => {
+      const { error } = await sb.from('list_items').update({ text: t }).eq('id', x.id);
+      if (error) return note('Non salvato: ' + errIt(error));
+      x.text = t; lsRender();
+    })],
+    ['Elimina', async () => {
+      const { error } = await sb.from('list_items').delete().eq('id', x.id);
+      if (error) return note('Non eliminato: ' + errIt(error));
+      ls.items = ls.items.filter(y => y !== x); lsRender();
+    }, 'danger'],
+    ['Annulla', null, 'dim'],
+  ]);
+}
+// piccolo campo di testo sopra la pagina (nome della lista, modifica di una voce)
+function lsAsk(title, value, max, done, emoji) {
+  const ov = document.createElement('div');
+  ov.className = 'lists-ask';
+  ov.innerHTML = `<form><b></b>${emoji ? '<div class="lists-emo"></div>' : ''}<input autocomplete="off" enterkeyhint="done"><div><button type="button" class="no">Annulla</button><button class="ok">Salva</button></div></form>`;
+  ov.querySelector('b').textContent = title;
+  const inp = ov.querySelector('input'); inp.maxLength = max; inp.value = value || '';
+  let emo = emoji?.value || '';
+  if (emoji) {
+    const box = ov.querySelector('.lists-emo');
+    LS_EMO.forEach(e => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = e;
+      b.classList.toggle('on', e === emo);
+      b.onclick = () => { emo = emo === e ? '' : e; box.querySelectorAll('button').forEach(x => x.classList.toggle('on', x.textContent === emo)); };
+      box.append(b);
+    });
+  }
+  const close = () => ov.remove();
+  ov.querySelector('.no').onclick = close;
+  ov.onclick = e => { if (e.target === ov) close(); };
+  ov.querySelector('form').onsubmit = e => {
+    e.preventDefault();
+    const t = inp.value.trim().slice(0, max);
+    if (!t) return inp.focus();
+    close(); done(t, emo);
+  };
+  document.body.append(ov);
+  setTimeout(() => inp.focus(), 50);
+}
+function lsEditList(L) {
+  lsAsk(L ? 'Rinomina la lista' : 'Nuova lista', L?.title || '', 60, async (t, emo) => {
+    if (L) {
+      const { error } = await sb.from('lists').update({ title: t, emoji: emo || null }).eq('id', L.id);
+      if (error) return note('Non salvato: ' + errIt(error));
+      L.title = t; L.emoji = emo || null;
+    } else {
+      const { data, error } = await sb.from('lists').insert({ brain_id: state.brain.id, title: t, emoji: emo || null, side: state.side }).select();
+      if (error) return note('Non creata: ' + errIt(error));
+      if (data?.[0] && !ls.lists.some(x => x.id === data[0].id)) ls.lists.push(data[0]);
+      ls.open = data?.[0]?.id || null;
+    }
+    lsRender();
+  }, { value: L?.emoji || '' });
+}
+$('#b-lists').onclick = e => { e.stopPropagation(); lsOpen(); };
+$('#b-lists-back').onclick = () => { if (ls.open) { ls.open = null; lsRender(); } else openChat(); };
+$('#b-lists-more').onclick = () => {
+  const L = ls.lists.find(x => x.id === ls.open);
+  if (!L) return;
+  pickMenu((L.emoji ? L.emoji + ' ' : '') + L.title, [
+    ['Rinomina o cambia emoji', () => lsEditList(L)],
+    ['Elimina la lista', () => pickMenu('Eliminare «' + L.title + '» con tutte le sue voci? Sparisce anche per l\'altra metà.', [
+      ['Elimina', async () => {
+        const { error } = await sb.from('lists').delete().eq('id', L.id);
+        if (error) return note('Non eliminata: ' + errIt(error));
+        ls.lists = ls.lists.filter(x => x !== L); ls.items = ls.items.filter(x => x.list_id !== L.id); ls.open = null; lsRender();
+      }, 'danger'],
+      ['Annulla', null, 'dim'],
+    ]), 'danger'],
+    ['Annulla', null, 'dim'],
+  ]);
+};
+$('#lists-add').onsubmit = async e => {
+  e.preventDefault();
+  const inp = $('#lists-in'), t = inp.value.trim().slice(0, 300);
+  if (!t || !ls.open) return;
+  inp.value = '';
+  const { data, error } = await sb.from('list_items').insert({ list_id: ls.open, brain_id: state.brain.id, text: t, side: state.side }).select();
+  if (error) { inp.value = t; return note('Non aggiunta: ' + errIt(error)); }
+  if (data?.[0] && !ls.items.some(x => x.id === data[0].id)) ls.items.push(data[0]);
+  lsRender();
+  $('#lists-box').scrollTop = 1e9;
+};
 
 boot();
