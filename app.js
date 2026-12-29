@@ -653,6 +653,9 @@ function subscribe() {
   ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
       if (payload?.side && payload.side !== state.side) setTyping(!!payload.on);
     })
+    .on('broadcast', { event: 'fave' }, ({ payload }) => {
+      if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
+    })
     .on('presence', { event: 'sync' }, () => {
       // online se almeno un dispositivo dell'altra metà ha l'app aperta
       state.otherOnline = Object.values(ch.presenceState()).flat()
@@ -713,6 +716,7 @@ function onMsg(p) {
       showGrantPop(p.new);
     }
   }
+  if (p.eventType === 'UPDATE' && isMine(p.new) && p.new.faved_at && p.new.faved_at !== state.messages.get(p.new.id)?.faved_at) favPop(p.new.id);
   state.messages.set(p.new.id, p.new);
   archive(p.new);
   if (p.new.edited_at) arcEdited(p.new);
@@ -1074,7 +1078,7 @@ function buildMsg(m) {
 
   const meta = document.createElement('div');
   meta.className = 'meta';
-  meta.innerHTML = '<span class="fuse" hidden><i></i></span><span class="lbl"></span>';
+  meta.innerHTML = '<span class="fav" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/></svg></span><span class="fuse" hidden><i></i></span><span class="lbl"></span>';
   el.append(meta);
   return el;
 }
@@ -1153,6 +1157,8 @@ function updateMeta(el, m) {
   const ed = m.edited_at ? 'modificato · ' : '';
   const lbl = el.querySelector('.lbl');
   const fuse = el.querySelector('.fuse');
+  const fav = el.querySelector('.fav');
+  if (fav) fav.hidden = !(isMine(m) && m.faved_at);
   if (m.read_at) {
     const left = TTL_MS - (Date.now() - Date.parse(m.read_at));
     const frac = Math.max(0, left / TTL_MS);
@@ -1432,6 +1438,30 @@ function feelNudge() {
   logoBeat();
   nudgePop();
   heartSound();
+}
+// ♥: quando metti nei preferiti un messaggio dell'altra metà, lo sa (sul messaggio, se c'è ancora,
+// e con il cuore che sale se è in app). quiet = niente cuore in diretta (selezione multipla: uno solo basta)
+function favSignal(id, on, quiet) {
+  if (!state.brain || !id) return;
+  sb.rpc('msg_fave', { p_id: id, p_on: !!on }).then(({ error }) => error && console.error(error), console.error);
+  if (on && !quiet) state.channel?.send({ type: 'broadcast', event: 'fave', payload: { id, side: state.side } }).catch(() => {});
+}
+// niente avvisi: il cuoricino vuoto sul messaggio fa un battito leggero; se il messaggio non c'è più,
+// un cuoricino compare per un attimo accanto al logo. Da intuire, non da leggere
+const FAV_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.3a4.2 4.2 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/></svg>';
+const favSeen = new Map();
+function favPop(id) {
+  if (state.disguised) return;
+  const t = favSeen.get(id) || 0;
+  if (Date.now() - t < 15000) return;
+  favSeen.set(id, Date.now());
+  const el = document.querySelector(`[data-id="${CSS.escape(id)}"] .fav`);
+  if (el) { el.hidden = false; el.classList.remove('new'); void el.offsetWidth; el.classList.add('new'); return; }
+  const h = document.createElement('span');
+  h.className = 'fav-hint';
+  h.innerHTML = FAV_SVG;
+  $('#b-menu').append(h);
+  setTimeout(() => h.remove(), 4200);
 }
 function nudgePop() {
   const p = $('#nudge-pop');
@@ -2152,6 +2182,7 @@ async function arcPut(rec) {
     await arcReq('readwrite', st => st.put(rec));
     arc.ids.add(rec.id);
     arc.saved.add(rec.id);
+    if (rec.mine === false) favSignal(rec.id, true);
     note('Salvato nell\'archivio');
   } catch (e) { console.error(e); note('Archiviazione non riuscita'); }
 }
@@ -3424,6 +3455,7 @@ async function arcSetSaved(id, on) {
   rec.saved_at = Date.now();
   await arcReq('readwrite', st => st.put(rec));
   if (on) arc.saved.add(id); else arc.saved.delete(id);
+  if (!rec.mine) favSignal(id, on);
   bkSoon(5000);
   note(on ? 'Salvato nell\'archivio' : 'Tolto dai salvati');
 }
@@ -3974,6 +4006,7 @@ $('#b-sel-star').onclick = async () => {
       rec.saved_at = Date.now();
       await arcReq('readwrite', st => st.put(rec));
       if (on) arc.saved.add(id); else arc.saved.delete(id);
+      if (!rec.mine) favSignal(id, on, n > 0);
       n++;
     } catch (e) { console.error(e); }
   }
