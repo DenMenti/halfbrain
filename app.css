@@ -991,3 +991,10 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .g-info-sec[open] summary::after{content:'\2212'}
 .g-info-sec p{margin:0 0 12px;font-size:14px;line-height:1.5;color:rgba(243,230,214,.82)}
 .ser-info{align-self:center;font:inherit;font-size:14px;color:#e0a458;background:transparent;border:1px solid rgba(224,164,88,.45);border-radius:12px;padding:8px 14px}
+.meta .fav{display:inline-flex;color:var(--dim)}
+.meta .fav svg,.fav-hint svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.meta .fav.new{animation:favbeat 1.6s ease-out}
+@keyframes favbeat{0%{opacity:0;transform:scale(.4)}35%{opacity:1;transform:scale(1.5);color:#e2506b}70%{transform:scale(1)}100%{color:var(--dim)}}
+#b-menu{position:relative}
+.fav-hint{position:absolute;right:-6px;top:-4px;display:flex;color:rgba(255,255,255,.75);pointer-events:none;animation:favhint 4.2s ease-in-out forwards}
+@keyframes favhint{0%{opacity:0;transform:translateY(4px)}20%,70%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-6px)}}
