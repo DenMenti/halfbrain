@@ -7746,7 +7746,6 @@ const GAMES_INFO = [
     '◐ Attimo: una volta al giorno, a un minuto a sorpresa, arriva ◐ a tutti e due. Aprendo l\'app la fotocamera scatta da sola dopo 3, 2, 1. Quando avete scattato entrambi, vedete l\'attimo dell\'altro per 5 secondi, una volta sola; le foto restano per l\'archivio di fine anno. In ☀️ Oggi si sceglie la fascia oraria e il tempo per scattare, e si prova la fotocamera.',
     'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
     'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
-    'Messaggio a orario: lo scrivi adesso e arriva in chat all\'ora che scegli, con la notifica. Fino ad allora lo vedi solo tu e puoi annullarlo.',
     'Con ✎ in alto personalizzi carte, temi e frasi: se create mazzi vostri, sostituiscono quelli standard.',
   ] },
   { id: 'serata', t: '🥃 Serata · giochi da bere', p: [
@@ -8127,14 +8126,13 @@ async function oggiOpen() {
     await ensureAuth();
     await serLoad().catch(() => {});
     og.day = ogDay();
-    const [c, f, s] = await Promise.all([
+    const [c, f] = await Promise.all([
       sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_prompt: ogPick('carta', og.day) }),
       sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'foto', p_prompt: ogPick('foto', og.day) }),
-      sb.from('scheduled_msgs').select('*').eq('brain_id', state.brain.id).order('deliver_at'),
     ]);
     if (c.error) throw c.error;
     if (f.error) throw f.error;
-    og.carta = c.data; og.foto = f.data; og.sched = s.data || [];
+    og.carta = c.data; og.foto = f.data;
   } catch (e) { console.error(e); $('#oggi-box').innerHTML = '<p class="lists-empty">Non caricato: ' + errIt(e) + '</p>'; return; }
   oggiRender();
 }
@@ -8203,51 +8201,6 @@ function oggiRender() {
   }
   if (!f.other) sf.insertAdjacentHTML('beforeend', `<p class="og-wait">${f.other_done ? 'L\'altra metà ha già mandato la sua: manda la tua per vederla.' : 'L\'altra metà non ha ancora mandato la sua.'}</p>`);
   box.append(sf);
-  // messaggi a orario
-  const so = ogSection('og-orario', '⏰ Messaggio a orario');
-  so.insertAdjacentHTML('beforeend', `<form class="og-form"><textarea maxlength="4000" rows="3" placeholder="Scrivi adesso, arriva quando vuoi tu…"></textarea>
-    <div class="og-chips"><button type="button" data-k="idea">✨ Un'idea</button><button type="button" data-k="1h">Tra un'ora</button><button type="button" data-k="sera">Stasera 22:00</button><button type="button" data-k="domani">Domani 8:00</button></div>
-    <input type="datetime-local" class="og-when"><button>Programma</button></form><div class="og-list"></div>`);
-  const ta = so.querySelector('textarea'), when = so.querySelector('.og-when');
-  const pad = n => String(n).padStart(2, '0');
-  const setWhen = d => { when.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-  so.querySelectorAll('.og-chips button').forEach(b => b.onclick = () => {
-    const d = new Date();
-    if (b.dataset.k === 'idea') { const it = ogDeck('orario'); ta.value = it[Math.floor(Math.random() * it.length)]; return; }
-    if (b.dataset.k === '1h') d.setHours(d.getHours() + 1);
-    if (b.dataset.k === 'sera') { if (d.getHours() >= 22) d.setDate(d.getDate() + 1); d.setHours(22, 0, 0, 0); }
-    if (b.dataset.k === 'domani') { d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); }
-    setWhen(d);
-  });
-  so.querySelector('form').onsubmit = async e => {
-    e.preventDefault();
-    const t = ta.value.trim(), at = when.value ? new Date(when.value) : null;
-    if (!t) return note('Scrivi il messaggio');
-    if (!at || isNaN(at) || at < Date.now() + 30000) return note('Scegli un orario nel futuro');
-    const { data, error } = await sb.from('scheduled_msgs').insert({ brain_id: state.brain.id, side: state.side, body: t, deliver_at: at.toISOString() }).select();
-    if (error) return note('Non programmato: ' + errIt(error));
-    og.sched.push(...(data || [])); og.sched.sort((x, y) => x.deliver_at < y.deliver_at ? -1 : 1);
-    note('Arriverà ' + at.toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
-    oggiRender();
-  };
-  const list = so.querySelector('.og-list');
-  for (const m of og.sched.filter(x => new Date(x.deliver_at) > Date.now() - 60000)) {
-    const r = document.createElement('div');
-    r.className = 'og-item';
-    r.innerHTML = '<span><em></em><b></b></span><button aria-label="Annulla">✕</button>';
-    r.querySelector('em').textContent = new Date(m.deliver_at).toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-    r.querySelector('b').textContent = m.body;
-    r.querySelector('button').onclick = () => pickMenu('Annullare questo messaggio programmato?', [
-      ['Annulla il messaggio', async () => {
-        const { error } = await sb.from('scheduled_msgs').delete().eq('id', m.id);
-        if (error) return note('Non annullato: ' + errIt(error));
-        og.sched = og.sched.filter(x => x !== m); oggiRender();
-      }, 'danger'],
-      ['Tienilo', null, 'dim'],
-    ]);
-    list.append(r);
-  }
-  box.append(so);
 }
 // all'altra metà, se ha la pagina aperta, la carta si aggiorna da sola
 function ogPing() { state.channel?.send({ type: 'broadcast', event: 'oggi', payload: { side: state.side } }).catch(() => {}); }
@@ -8261,7 +8214,6 @@ $('#b-oggi-back').onclick = () => { og.open = false; openChat(); };
 $('#b-oggi-edit').onclick = () => pickMenu('Personalizza', [
   ['🃏 Carte del giorno', () => serDecksMenu('carta', oggiOpen)],
   ['📸 Temi delle foto', () => serDecksMenu('foto', oggiOpen)],
-  ['⏰ Idee per i messaggi a orario', () => serDecksMenu('orario', oggiOpen)],
   ['Annulla', null, 'dim'],
 ]);
 
