@@ -282,7 +282,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   <div class="cap-box">
     <div class="cap-head"><b>◷ Time capsule</b><span id="cap-left"></span></div>
     <p class="cap-q" id="cap-q"></p>
-    <textarea id="cap-text" rows="5" maxlength="2000" placeholder="Scrivi qui. Nessuno lo leggerà prima del 31 dicembre, nemmeno tu."></textarea>
+    <textarea id="cap-text" rows="5" maxlength="2000" placeholder="Scrivi qui. Nessuno lo leggerà prima del Wrapped, nemmeno tu."></textarea>
     <div class="cap-label">Spazio libero · se vuoi</div>
     <textarea id="cap-note" rows="3" maxlength="2000" placeholder="Quello che vuoi: un pensiero, un ricordo, una dedica…"></textarea>
     <div class="cap-label">Come ti senti</div>
@@ -682,6 +682,7 @@ function subscribe() {
     .on('broadcast', { event: 'oggi' }, ({ payload }) => ogRemote(payload))
     .on('broadcast', { event: 'cine' }, ({ payload }) => cineRemote(payload))
     .on('broadcast', { event: 'attimo' }, ({ payload }) => attRemote(payload))
+    .on('broadcast', { event: 'wrapped' }, ({ payload }) => wrRemote(payload))
     .on('broadcast', { event: 'fave' }, ({ payload }) => {
       if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
     })
@@ -5904,7 +5905,7 @@ async function capSave() {
     cap.mine = Array.isArray(data) ? data[0] : data;
     try { localStorage.setItem('hb-cap-done-' + cap.row.id, '1'); } catch { /* niente */ }
     capClose();
-    note('Sigillata fino al 31 dicembre ◷');
+    note('Sigillata fino al Wrapped ◷');
     if (state.disguised) fkLine(Date.now(), 'coordinator: backup programmato confermato');
   } catch (e) {
     console.error(e);
@@ -5914,14 +5915,83 @@ async function capSave() {
   }
 }
 
-// ---------- Wrapped: dal 31 dicembre, tutte le capsule dell'anno ----------
-const wr = { year: null, slides: [], i: 0, urls: [] };
+// ---------- Wrapped: da gennaio, aperto insieme, tutte le capsule dell'anno ----------
+const wr = { year: null, slides: [], i: 0, urls: [], opened: false, tapOv: null };
 function wrUnsealYear() {
-  // fino al 31 gennaio si vede ancora il Wrapped dell'anno appena finito
+  // da gennaio a marzo c'è il Wrapped dell'anno appena finito; si apre solo insieme (wrapped_tap)
   const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Rome' }));
-  if (d.getMonth() === 11 && d.getDate() === 31) return d.getFullYear();
-  if (d.getMonth() === 0) return d.getFullYear() - 1;
+  if (d.getMonth() <= 2) return d.getFullYear() - 1;
   return null;
+}
+// ricordi diversi per ciascuno: un ordine a caso, fisso per persona e anno, diverso tra le due metà
+function wrRng(y) {
+  let h = 2166136261;
+  for (const ch of `${state.brain?.id}|${y}|${state.side}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return () => { h += 0x6D2B79F5; let t = h; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function wrPick(list, n, rnd) {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a.slice(0, n);
+}
+function wrGo(y = wrUnsealYear()) {
+  if (!y) return;
+  if (wr.opened) return wrOpen(y);
+  wrTap(y);
+}
+// si apre solo insieme: tutti e due toccano "Apriamolo" entro un minuto
+function wrTap(y, auto = false) {
+  input.blur();
+  $('#menu').hidden = true;
+  const ov = diceOv();
+  ov.innerHTML = `<button class="dice-x" aria-label="Chiudi">✕</button>
+    <div class="dice-in wr-tap"><div class="wr-tap-ic">◷</div><h2>Wrapped ${y}</h2>
+      <p class="dice-sub">Si apre solo insieme. Quando siete pronti, toccate "Apriamolo" tutti e due, entro un minuto. Ognuno avrà i suoi ricordi.</p>
+      <p class="wr-tap-st"></p><button class="dice-take wr-tap-go">Apriamolo</button></div>`;
+  ov.hidden = false;
+  const close = () => { clearInterval(wr.tapT); wr.tapOv = null; ov.hidden = true; ov.innerHTML = ''; };
+  ov.querySelector('.dice-x').onclick = close;
+  const st = ov.querySelector('.wr-tap-st'), go = ov.querySelector('.wr-tap-go');
+  const opened = () => { close(); wr.opened = true; wrCheck().catch(console.error); try { localStorage.setItem('hb-wrapped-' + y, '1'); } catch { /* niente */ } wrOpen(y); };
+  wr.tapOv = { y, st, go, opened, tapped: 0 };
+  const tap = async () => {
+    go.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('wrapped_tap', { p_brain: state.brain.id, p_year: y });
+      if (error) throw error;
+      state.channel?.send({ type: 'broadcast', event: 'wrapped', payload: { side: state.side, y, t: data.opened ? 'open' : 'tap' } }).catch(() => {});
+      if (data.opened) return opened();
+      wr.tapOv.tapped = Date.now();
+      clearInterval(wr.tapT);
+      const tick = () => {
+        const left = 60 - Math.round((Date.now() - wr.tapOv.tapped) / 1000);
+        if (left <= 0) { clearInterval(wr.tapT); st.textContent = 'L\'altra metà non ha toccato in tempo. Riprovate quando siete insieme.'; go.disabled = false; return; }
+        st.textContent = 'Fatto. Aspetto l\'altra metà… ' + left + ' s';
+      };
+      tick(); wr.tapT = setInterval(tick, 1000);
+    } catch (e) { go.disabled = false; st.textContent = /NON_ANCORA/.test(e?.message || '') ? 'Si potrà aprire dal 1° gennaio.' : 'Non riuscito: ' + errIt(e); }
+  };
+  go.onclick = tap;
+  sb.rpc('wrapped_state', { p_brain: state.brain.id, p_year: y }).then(({ data }) => {
+    if (data?.opened) return opened();
+    if (data?.other_waiting) st.textContent = 'L\'altra metà ha già toccato: tocca adesso!';
+    if (auto) tap();
+  });
+}
+function wrRemote(p) {
+  if (!p || p.side === state.side || !state.brain) return;
+  const t = wr.tapOv;
+  if (p.t === 'open') {
+    wr.opened = true;
+    if (t && t.y === p.y) return t.opened();
+    return wrCheck().catch(console.error);
+  }
+  if (t && t.y === p.y) { if (!t.tapped) t.st.textContent = 'L\'altra metà ha toccato: tocca adesso!'; return; }
+  if (state.disguised) return;
+  pickMenu('◷ L\'altra metà vuole aprire il Wrapped ' + p.y + ' insieme, adesso.', [
+    ['Apriamolo', () => wrTap(p.y, true)],
+    ['Non ora', null, 'dim'],
+  ]);
 }
 // i numeri e i momenti salvati dell'anno, presi dall'archivio di questo dispositivo (non passano dal server)
 async function wrLocal(y) {
@@ -5952,12 +6022,15 @@ async function wrCheck() {
   const y = wrUnsealYear();
   $('#b-wrapped').hidden = true;
   if (!y || !state.brain?.half_b) return;
-  const { count } = await sb.from('capsule_entries').select('capsule_id', { count: 'exact', head: true }).eq('brain_id', state.brain.id)
-    .gte('created_at', `${y}-01-01T00:00:00+01:00`).lt('created_at', `${y + 1}-01-01T00:00:00+01:00`);
+  const { data: ws } = await sb.rpc('wrapped_state', { p_brain: state.brain.id, p_year: y });
+  wr.opened = !!ws?.opened;
+  const { count } = await sb.from('capsules').select('id', { count: 'exact', head: true }).eq('brain_id', state.brain.id)
+    .gte('opens_at', `${y}-01-01T00:00:00+01:00`).lt('opens_at', `${y + 1}-01-01T00:00:00+01:00`);
   const mine = count ? null : await wrLocal(y).catch(() => null);
   if (!count && !mine?.saved.length && !(mine?.n > 50)) return;
   $('#b-wrapped').hidden = false;
-  $('#b-wrapped').textContent = 'Wrapped ' + y;
+  $('#b-wrapped').textContent = (wr.opened ? 'Wrapped ' : '◷ Apriamo il Wrapped ') + y;
+  if (!wr.opened) return;
   const k = 'hb-wrapped-' + y;
   let seen = false;
   try { seen = !!localStorage.getItem(k); } catch { /* niente */ }
@@ -5968,6 +6041,8 @@ async function wrCheck() {
 }
 async function wrOpen(y = wrUnsealYear()) {
   if (!y) return;
+  if (!wr.opened) return wrTap(y);
+  const rnd = wrRng(y);
   $('#menu').hidden = true;
   const box = $('#wr');
   box.hidden = false;
@@ -5981,7 +6056,10 @@ async function wrOpen(y = wrUnsealYear()) {
   wr.urls.forEach(u => URL.revokeObjectURL(u)); wr.urls = [];
   const byCap = new Map();
   for (const e of ents || []) { if (!byCap.has(e.capsule_id)) byCap.set(e.capsule_id, {}); byCap.get(e.capsule_id)[e.side] = e; }
-  const used = (caps || []).filter(c => byCap.has(c.id));
+  const usedAll = (caps || []).filter(c => byCap.has(c.id));
+  // a ciascuno una parte diversa delle capsule, poi in ordine di data
+  const keep = new Set(wrPick(usedAll, usedAll.length <= 3 ? usedAll.length : Math.max(3, Math.ceil(usedAll.length * 0.6)), rnd).map(c => c.id));
+  const used = usedAll.filter(c => keep.has(c.id));
   const me = state.side, other = me === 'a' ? 'b' : 'a';
   const all = ents || [];
   const count = s => { const n = {}; all.filter(e => e.side === s && e.mood).forEach(e => { n[e.mood] = (n[e.mood] || 0) + 1; }); return n; };
@@ -6018,9 +6096,9 @@ async function wrOpen(y = wrUnsealYear()) {
   }
   // ---- i momenti salvati: le foto una per slide, i testi a coppie
   if (loc?.saved.length) {
-    const sv = loc.saved.slice(-40);
+    const sv = wrPick(loc.saved, 24, rnd).sort((a, b) => a.created_at.localeCompare(b.created_at));
     slides.push({ html: `<div class="wr-kicker">I momenti che hai salvato</div><div class="wr-big">★ ${loc.saved.length}</div>
-      <p>${loc.saved.length > 40 ? 'Gli ultimi 40, in ordine di data.' : 'In ordine di data.'}</p>` });
+      <p>${loc.saved.length > 24 ? '24 pescati a caso, in ordine di data.' : 'In ordine di data.'}</p>` });
     const isPic = r => (r.has && isImg(r)) || (!r.file_name && r.gif_url);
     const groups = [];
     for (const r of sv) {
@@ -6077,7 +6155,7 @@ async function wrOpen(y = wrUnsealYear()) {
   if (songs.length) slides.push({ html: `<div class="wr-kicker">La colonna sonora</div><h2>${songs.length} ${songs.length === 1 ? 'brano' : 'brani'}</h2>
     <div class="wr-songs">${songs.map(e => `<a class="wr-song" href="https://open.spotify.com/${e.music}" target="_blank" rel="noopener">${e.music_art ? `<img src="${e.music_art}" alt="">` : ''}<span data-t="${encodeURIComponent(e.music_title || 'Brano su Spotify')}"></span><small>${e.side === me ? 'tu' : 'l\'altra metà'}</small></a>`).join('')}</div>`,
     fill: el => el.querySelectorAll('.wr-songs span').forEach(s => { s.textContent = decodeURIComponent(s.dataset.t); }) });
-  slides.push({ bg: tm?.[2], html: `<div class="wr-big">◷</div><p>Ci rivediamo al prossimo 31 dicembre.</p><p class="wr-hint">tocca per chiudere</p>` });
+  slides.push({ bg: tm?.[2], html: `<div class="wr-big">◷</div><p>Ci rivediamo il prossimo gennaio, insieme.</p><p class="wr-hint">tocca per chiudere</p>` });
   wr.year = y; wr.slides = slides; wr.i = 0;
   wrShow();
 }
@@ -6104,7 +6182,7 @@ function wrClose() { $('#wr').hidden = true; $('#wr-slide').innerHTML = ''; }
 $('#b-cap').onclick = e => { e.stopPropagation(); capvOpen(); };
 $('#b-capdot').onclick = () => capvOpen();
 $('#b-capv-back').onclick = () => openChat();
-$('#b-wrapped').onclick = e => { e.stopPropagation(); wrOpen(); };
+$('#b-wrapped').onclick = e => { e.stopPropagation(); wrGo(); };
 $('#cap-later').onclick = () => capClose();
 $('#cap-save').onclick = () => capSave();
 $('#cap-moods').onclick = e => {
@@ -6210,15 +6288,15 @@ async function capvRender() {
     ${open ? `<div class="capv-now"><div class="capv-k">Aperta adesso · si sigilla tra ${capLeft()}</div><p class="capv-q"></p>
       <button class="cap-go" id="capv-go">${cap.mine ? 'Modifica la tua risposta' : 'Compila la capsula'}</button></div>`
       : `<div class="capv-now idle"><div class="capv-k">Nessuna capsula aperta</div><p>La prossima arriva a sorpresa, due volte al mese, a tutti e due insieme. Avrete 6 ore per compilarla.</p></div>`}
-    ${wy ? `<button class="capv-wr" id="capv-wr">Apri il Wrapped ${wy}</button>` : ''}
+    ${wy ? `<button class="capv-wr" id="capv-wr">${wr.opened ? 'Apri' : '◷ Apriamo insieme'} il Wrapped ${wy}</button>` : ''}
     <div class="capv-k">Le capsule del ${y}</div>
     ${past.length ? past.map(c => `<div class="capv-row"><div><b>${day(c.opens_at)}</b><span class="capv-pq" data-id="${c.id}"></span></div><em>${done(c.id) ? '✓ sigillata' : 'chiusa'}</em></div>`).join('')
-      : '<p class="capv-empty">Ancora nessuna. Si apriranno tutte insieme il 31 dicembre.</p>'}
-    <p class="capv-note">Tutto resta sigillato fino al 31 dicembre: nessuno legge niente, nemmeno le proprie risposte.</p>`;
+      : '<p class="capv-empty">Ancora nessuna. Si apriranno tutte nel Wrapped, a gennaio, quando lo aprirete insieme.</p>'}
+    <p class="capv-note">Tutto resta sigillato fino al Wrapped di gennaio, che si apre solo insieme: nessuno legge niente, nemmeno le proprie risposte.</p>`;
   if (open) box.querySelector('.capv-q').textContent = cap.row.prompt;
   for (const c of past) { const el = box.querySelector(`.capv-pq[data-id="${c.id}"]`); if (el) el.textContent = c.prompt; }
   box.querySelector('#capv-go')?.addEventListener('click', () => capOpen());
-  box.querySelector('#capv-wr')?.addEventListener('click', () => wrOpen());
+  box.querySelector('#capv-wr')?.addEventListener('click', () => wrGo());
 }
 $('#cap-file').onchange = async e => {
   const f = e.target.files?.[0];
