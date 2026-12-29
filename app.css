@@ -1136,3 +1136,7 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 /* Attimo travestito (dalla schermata finta): testi da diagnostica, carattere a spaziatura fissa */
 .att-ov.disg .att-top b,.att-ov.disg .att-msg{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;font-weight:400;letter-spacing:0}
 .att-ov.disg .att-cd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:400}
+/* Wrapped: si apre insieme */
+.wr-tap{align-items:center;text-align:center}
+.wr-tap-ic{font-size:64px;line-height:1;color:#e0a458}
+.wr-tap-st{min-height:1.4em;font-size:15px;color:#f3e6d6;margin:4px 0}
