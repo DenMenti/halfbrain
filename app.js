@@ -68,7 +68,7 @@ document.body.insertAdjacentHTML('afterbegin', `
   </div>
   <div class="fk-label">Nodi</div>
   <div class="fk-nodes">
-    <div><i class="ok"></i><b>agent-01</b><span>questo nodo</span><em>attivo</em></div>
+    <div><i class="ok"></i><b>agent-01</b><span>questo nodo</span><em>attivo</em><button class="fk-pingbtn" id="fk-snap" hidden>snap</button></div>
     <div><i id="fk-peer-dot"></i><b>sync-02</b><span id="fk-peer-seen">peer</span><em id="fk-peer">inattivo</em><button class="fk-pingbtn" id="fk-pingbtn">ping</button></div>
     <div><i class="ok"></i><b>coordinator</b><span id="fk-rtt">rtt – ms</span><em>raggiungibile</em></div>
   </div>
@@ -8744,17 +8744,20 @@ function cineCard(m) {
    Le foto restano sul server per l'archivio di fine anno. */
 const att = { st: null, busy: false, last: 0, skip: null, offered: null, wait: null };
 const attSleep = ms => new Promise(r => setTimeout(r, ms));
-function attCan() {
-  return !!state.brain?.half_b && !state.disguised && $('#lock').hidden && !att.busy
+// fake: sulla schermata finta (OFF) niente parte da solo, c'è solo il pulsante "snapshot"
+function attCan(fake = false) {
+  return !!state.brain?.half_b && !att.busy && !!state.disguised === fake && (fake || $('#lock').hidden)
     && !(typeof callOn === 'function' && callOn()) && document.visibilityState === 'visible';
 }
 async function attCheck(force) {
-  if (!attCan()) return;
+  const fake = !!state.disguised;
+  if (!attCan(fake)) return;
   if (!force && Date.now() - att.last < 15000) return;
   att.last = Date.now();
   const { data, error } = await sb.rpc('attimo_state', { p_brain: state.brain.id });
   if (error) return console.error(error);
   att.st = data;
+  if (fake) return attFakePaint(data);
   if (!data?.arrived || !attCan()) return;
   if (data.open && !data.mine && att.skip !== data.day) return attShoot();
   if (data.mine && data.other && !data.seen && att.offered !== data.day) {
@@ -8769,20 +8772,53 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') setTimeout(() => attCheck(true).catch(console.error), 900);
 });
 setInterval(() => attCheck(false).catch(console.error), 20000);
+function attFakePaint(d) {
+  const b = $('#fk-snap');
+  if (!b || !state.disguised) return;
+  const shoot = !!(d?.arrived && d.open && !d.mine), peek = !!(d?.arrived && d.mine && d.other && !d.seen);
+  if (shoot && b.dataset.k !== 'shoot') fkLine(Date.now(), 'coordinator: snapshot richiesto su agent-01');
+  if (peek && b.dataset.k !== 'peek') fkLine(Date.now(), 'sync-02: snapshot disponibile per il confronto');
+  b.dataset.k = shoot ? 'shoot' : peek ? 'peek' : '';
+  b.textContent = peek ? 'diff' : 'snap';
+  b.hidden = !shoot && !peek;
+}
+$('#fk-snap').onclick = () => {
+  const b = $('#fk-snap');
+  b.hidden = true;
+  if (b.dataset.k === 'shoot') attShoot(false, true);
+  else if (b.dataset.k === 'peek') attPeekAlone(true);
+  b.dataset.k = '';
+};
 function attRemote(p) {
   if (!p || p.side === state.side) return;
   if (att.wait) return att.wait();
+  att.last = 0;
   attCheck(true).catch(console.error);
 }
 
-// la schermata dello scatto; test: prova la fotocamera senza salvare niente
-async function attShoot(test = false) {
+// testi della schermata: normali, o travestiti da diagnostica quando si scatta dalla schermata finta
+const ATT_TX = {
+  title: ['◐ Attimo', 'snapshot · agent-01'], skip: ['Salta', 'annulla'], close: ['Chiudi', 'chiudi'],
+  ready: ['Quello che hai davanti, adesso.', 'acquisizione frame…'],
+  saving: ['Salvo il tuo attimo…', 'upload snapshot…'],
+  wait: ['Fatto. Aspetto l\'attimo dell\'altra metà', 'snapshot salvato · in attesa di sync-02'],
+  waitTail: ['… Se chiudi, te lo propongo quando riapri.', ''],
+  late: ['L\'altra metà non ha scattato in tempo. Il tuo attimo resta per l\'archivio.', 'sync-02: nessuno snapshot nella finestra. Confronto annullato.'],
+  closed: ['Troppo tardi: l\'attimo di oggi si è chiuso.', 'finestra di acquisizione scaduta.'],
+  theirs: ['Ecco il suo…', 'download snapshot sync-02…'], theirs2: ['L\'attimo dell\'altra metà', 'snapshot sync-02'],
+  gone: ['Sparita. Le rivedrete insieme a fine anno.', 'snapshot rimosso dalla cache.'],
+  seen: ['L\'hai già vista.', 'già confrontato.'],
+};
+const attT = (k, d) => ATT_TX[k][d ? 1 : 0];
+// la schermata dello scatto; test: prova la fotocamera senza salvare niente; d: travestita (dalla schermata finta)
+async function attShoot(test = false, d = false) {
   att.busy = true;
   input.blur();
   const ov = document.createElement('div');
-  ov.className = 'att-ov';
+  ov.className = 'att-ov' + (d ? ' disg' : '');
+  ov.dataset.d = d ? '1' : '';
   ov.innerHTML = `<video playsinline muted autoplay></video><img class="att-shot" alt="" hidden>
-    <div class="att-top"><b>◐ Attimo</b><button class="att-x">${test ? 'Chiudi' : 'Salta'}</button></div>
+    <div class="att-top"><b>${attT('title', d)}</b><button class="att-x">${test ? attT('close', d) : attT('skip', d)}</button></div>
     <div class="att-cd"></div><div class="att-flash"></div>
     <div class="att-bottom"><p class="att-msg"></p><div class="att-act"></div></div>`;
   document.body.append(ov);
@@ -8797,7 +8833,7 @@ async function attShoot(test = false) {
   };
   const upload = async blob => {
     ov.querySelector('.att-x').hidden = true;
-    msg.textContent = 'Salvo il tuo attimo…';
+    msg.textContent = attT('saving', d);
     const path = `${state.brain.id}/attimo-${crypto.randomUUID()}.jpg`;
     try {
       const up = await sb.storage.from('files').upload(path, blob, { contentType: 'image/jpeg' });
@@ -8813,19 +8849,19 @@ async function attShoot(test = false) {
       attWait(ov, end);
     } catch (e) {
       console.error(e);
-      msg.textContent = /ATTIMO_CHIUSO/.test(e?.message || '') ? 'Troppo tardi: l\'attimo di oggi si è chiuso.' : 'Non salvato: ' + errIt(e);
+      msg.textContent = /ATTIMO_CHIUSO/.test(e?.message || '') ? attT('closed', d) : (d ? 'errore: ' : 'Non salvato: ') + errIt(e);
       act.replaceChildren();
-      btn('Chiudi', end);
+      btn(attT('close', d), end);
     }
   };
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
   } catch (e) {
     console.error(e);
-    msg.textContent = 'La fotocamera non si è aperta. Scatta con quella del telefono: conta comunque come attimo.';
+    msg.textContent = d ? 'camera non disponibile · acquisizione manuale' : 'La fotocamera non si è aperta. Scatta con quella del telefono: conta comunque come attimo.';
     const l = document.createElement('label');
     l.className = 'att-file';
-    l.innerHTML = 'Scatta<input type="file" accept="image/*" capture="environment" hidden>';
+    l.innerHTML = (d ? 'acquisisci' : 'Scatta') + '<input type="file" accept="image/*" capture="environment" hidden>';
     l.querySelector('input').onchange = async ev => {
       const f = ev.target.files?.[0];
       if (!f) return;
@@ -8840,7 +8876,7 @@ async function attShoot(test = false) {
   v.srcObject = stream;
   await v.play().catch(() => {});
   if (!v.videoWidth) await new Promise(r => { v.onloadedmetadata = r; setTimeout(r, 2500); });
-  msg.textContent = test ? 'Prova: niente viene salvato.' : 'Quello che hai davanti, adesso.';
+  msg.textContent = test ? 'Prova: niente viene salvato.' : attT('ready', d);
   for (const n of [3, 2, 1]) {
     if (gone) return;
     cd.textContent = n;
@@ -8872,15 +8908,15 @@ async function attShoot(test = false) {
 
 // scattato per primo: si aspetta l'altra metà fino alla chiusura della finestra
 function attWait(ov, end) {
-  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act');
+  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act'), d = !!ov.dataset.d;
   act.replaceChildren();
-  const b = document.createElement('button'); b.textContent = 'Chiudi'; b.onclick = end; act.append(b);
+  const b = document.createElement('button'); b.textContent = attT('close', d); b.onclick = end; act.append(b);
   const closes = Date.parse(att.st?.closes_at || 0);
   const tick = () => {
     const left = Math.max(0, Math.round((closes - Date.now()) / 1000));
     msg.textContent = left
-      ? 'Fatto. Aspetto l\'attimo dell\'altra metà (' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ')… Se chiudi, te lo propongo quando riapri.'
-      : 'L\'altra metà non ha scattato in tempo. Il tuo attimo resta per l\'archivio.';
+      ? attT('wait', d) + ' (' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ')' + attT('waitTail', d)
+      : attT('late', d);
     if (!left) clearInterval(t);
   };
   const t = setInterval(() => { if (!ov.isConnected) return clearInterval(t); tick(); }, 1000);
@@ -8890,37 +8926,38 @@ function attWait(ov, end) {
 
 // la foto dell'altra metà, 5 secondi
 async function attPeek(ov, end) {
-  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act');
+  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act'), d = !!ov.dataset.d;
   act.replaceChildren();
-  msg.textContent = 'Ecco il suo…';
+  msg.textContent = attT('theirs', d);
   try {
     const { data: path, error } = await sb.rpc('attimo_peek', { p_brain: state.brain.id });
     if (error) throw error;
-    if (!path) { msg.textContent = 'L\'hai già vista.'; await attSleep(1500); return end(); }
+    if (!path) { msg.textContent = attT('seen', d); await attSleep(1500); return end(); }
     const url = await signedUrl(path);
     if (!url) throw new Error('foto non trovata');
     const im = ov.querySelector('.att-shot');
     await new Promise(r => { im.onload = r; im.onerror = r; im.src = url; });
     im.hidden = false; ov.querySelector('video').hidden = true;
     ov.classList.add('theirs');
-    msg.textContent = 'L\'attimo dell\'altra metà';
+    msg.textContent = attT('theirs2', d);
     const bar = document.createElement('div'); bar.className = 'att-bar'; act.append(bar);
     navigator.vibrate?.(30);
     await attSleep(5000);
     im.src = ''; im.hidden = true;
     ov.classList.remove('theirs');
-    msg.textContent = 'Sparita. Le rivedrete insieme a fine anno.';
+    msg.textContent = attT('gone', d);
     act.replaceChildren();
     await attSleep(1800);
     end();
   } catch (e) { console.error(e); msg.textContent = 'Non riuscito: ' + errIt(e); await attSleep(2000); end(); }
 }
-function attPeekAlone() {
+function attPeekAlone(d = false) {
   if (att.busy) return;
   att.busy = true;
   const ov = document.createElement('div');
-  ov.className = 'att-ov';
-  ov.innerHTML = `<img class="att-shot" alt="" hidden><video hidden></video><div class="att-top"><b>◐ Attimo</b></div><div class="att-cd"></div><div class="att-flash"></div><div class="att-bottom"><p class="att-msg"></p><div class="att-act"></div></div>`;
+  ov.className = 'att-ov' + (d ? ' disg' : '');
+  ov.dataset.d = d ? '1' : '';
+  ov.innerHTML = `<img class="att-shot" alt="" hidden><video hidden></video><div class="att-top"><b>${attT('title', d)}</b></div><div class="att-cd"></div><div class="att-flash"></div><div class="att-bottom"><p class="att-msg"></p><div class="att-act"></div></div>`;
   document.body.append(ov);
   attPeek(ov, () => { ov.remove(); att.busy = false; });
 }
