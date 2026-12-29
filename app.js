@@ -789,7 +789,7 @@ async function startChat() {
   callCheck().catch(console.error);
   capCheck(true).catch(console.error);
 }
-setInterval(() => { if (document.visibilityState === 'visible') bkSoon(0); }, 5 * 60e3);
+setInterval(() => { if (document.visibilityState === 'visible') bkSoon(0); }, 20 * 60e3);
 
 async function loadStatus() {
   const { data } = await sb.from('half_status').select('*').eq('brain_id', state.brain.id);
@@ -1057,7 +1057,7 @@ function buildMsg(m) {
       img.alt = m.file_name || 'immagine';
       img.onclick = () => viewLater(img.src, () => download(m));
       img.onload = () => { if (el === $('#list').lastElementChild) scrollToBottom(); };
-      signedUrl(m.file_path).then(u => { if (u) img.src = u; });
+      mediaUrl(m).then(u => { if (u) img.src = u; });
       el.append(img);
     } else {
       const b = document.createElement('button');
@@ -1348,6 +1348,21 @@ async function send(extra = {}) {
   }
 }
 
+// le foto già nell'archivio di questo dispositivo si mostrano da lì, senza riscaricarle dal server
+const localUrls = new Map();
+async function mediaUrl(m) {
+  if (localUrls.has(m.id)) return localUrls.get(m.id);
+  try {
+    if (arc.running) await arc.running;
+    const rec = arc.ids.has(m.id) ? await arcReq('readonly', st => st.get(m.id)) : null;
+    if (rec?.data) {
+      const u = URL.createObjectURL(new Blob([rec.data], { type: m.file_type || 'image/jpeg' }));
+      localUrls.set(m.id, u);
+      return u;
+    }
+  } catch (e) { console.error(e); }
+  return signedUrl(m.file_path);
+}
 async function signedUrl(path) {
   if (state.urls.has(path)) return state.urls.get(path);
   const { data, error } = await sb.storage.from('files').createSignedUrl(path, 3600);
@@ -2975,7 +2990,7 @@ function arcDb() {
   return arc.db;
 }
 async function arcReq(mode, fn) {
-  if (mode === 'readwrite' && !bk.syncing) { bk.dirty = true; bkSoon(120000); }
+  if (mode === 'readwrite' && !bk.syncing) { bk.dirty = true; bkSoon(15 * 60e3); }
   const db = await arcDb();
   return new Promise((res, rej) => {
     const tx = db.transaction('msgs', mode);
@@ -3102,7 +3117,7 @@ async function bkTomb(ids) {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && bk.timer) { clearTimeout(bk.timer); bk.timer = null; bkRun().catch(console.error); }
   // tornando nell'app si prende subito quello che hanno salvato gli altri dispositivi
-  if (document.visibilityState === 'visible' && state.brain && Date.now() - (bk.lastRun || 0) > 60000) bkSoon(1500);
+  if (document.visibilityState === 'visible' && state.brain && Date.now() - (bk.lastRun || 0) > 10 * 60e3) bkSoon(1500);
 });
 async function bkRecords() {
   await arcInit();
@@ -3145,8 +3160,14 @@ async function bkRun() {
     bk.dirty = false;
     let remote = null;
     if (tag !== 'none') {
-      try { remote = await bkIndex(); }
-      catch (e) { if (e.bkKey) { await bkKeyBad(); return null; } throw e; }
+      // l'indice (oltre 2 MB) si riscarica solo se un altro dispositivo l'ha cambiato: altrimenti vale la copia locale
+      const cached = await bkKv('readonly', st => st.get('idx:' + bkName())).catch(() => null);
+      if (cached?.tag && cached.tag === tag && cached.idx) remote = cached.idx;
+      else {
+        try { remote = await bkIndex(); }
+        catch (e) { if (e.bkKey) { await bkKeyBad(); return null; } throw e; }
+        if (remote && !tag.startsWith('unknown-')) await bkKv('readwrite', st => st.put({ tag, idx: remote }, 'idx:' + bkName())).catch(() => {});
+      }
     }
     let all = await bkRecordsLite();
     let changed = false;
@@ -3228,7 +3249,9 @@ async function bkRun() {
         const idx = { v: 2, at, recs, del: tombList };
         const { error } = await bkStore().upload(`${bkName()}/index.bin`, await bkEnc(new TextEncoder().encode(JSON.stringify(idx))), { upsert: true, contentType: 'application/octet-stream' });
         if (error) throw error;
-        bkTagSet(await bkRemoteTag().catch(() => ''));
+        const nt = await bkRemoteTag().catch(() => '');
+        bkTagSet(nt);
+        if (nt && !nt.startsWith('unknown-') && nt !== 'none') await bkKv('readwrite', st => st.put({ tag: nt, idx }, 'idx:' + bkName())).catch(() => {});
       } else bkTagSet(tag);
       bk.seen = true;
       const info = { at, n: all.length, m: want.size, sig };
@@ -3437,8 +3460,8 @@ function arcPump() {
         };
         if (m.file_path) {
           try {
-            const { data } = await sb.storage.from('files').createSignedUrl(m.file_path, 120);
-            if (data?.signedUrl) rec.data = await (await fetch(data.signedUrl)).arrayBuffer();
+            const u = await signedUrl(m.file_path);
+            if (u) rec.data = await (await fetch(u)).arrayBuffer();
           } catch (e) { console.error(e); }
         }
         try { await arcReq('readwrite', st => st.put(rec)); arc.ids.add(m.id); }
