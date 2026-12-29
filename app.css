@@ -1107,3 +1107,29 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 @keyframes cineUp{0%{transform:translateY(0) scale(.6);opacity:0}15%{transform:translateY(-20px) scale(1.1);opacity:1}100%{transform:translateY(-260px) scale(1);opacity:0}}
 .cine-inv{width:100%;padding:12px;border-radius:14px;background:rgba(255,255,255,.08);color:#f3e6d6;font-size:15px}
 .cine-inv:disabled{opacity:.5}
+/* ---- Attimo */
+.att-ov{position:fixed;inset:0;z-index:120;background:#000;color:#fff;display:flex;flex-direction:column;justify-content:space-between}
+.att-ov video,.att-ov .att-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.att-ov.theirs .att-shot{object-fit:contain}
+.att-ov video[hidden],.att-ov .att-shot[hidden]{display:none}
+.att-top{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;background:linear-gradient(rgba(0,0,0,.55),transparent)}
+.att-top b{font-size:17px;letter-spacing:.02em}
+.att-top button{padding:8px 14px;border-radius:14px;background:rgba(255,255,255,.18);color:#fff;font-size:14px}
+.att-top button[hidden]{display:none}
+.att-cd{position:absolute;inset:0;z-index:2;display:flex;align-items:center;justify-content:center;font-size:min(160px,40vw);font-weight:700;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.6);pointer-events:none}
+.att-cd.pop{animation:attPop 1s ease-out}
+@keyframes attPop{0%{transform:scale(1.5);opacity:0}20%{transform:scale(1);opacity:1}100%{transform:scale(.85);opacity:.6}}
+.att-flash{position:absolute;inset:0;z-index:3;background:#fff;opacity:0;pointer-events:none}
+.att-flash.on{animation:attFlash .5s ease-out}
+@keyframes attFlash{0%{opacity:.95}100%{opacity:0}}
+.att-bottom{position:relative;z-index:2;display:flex;flex-direction:column;gap:12px;padding:24px 18px calc(env(safe-area-inset-bottom) + 18px);background:linear-gradient(transparent,rgba(0,0,0,.7))}
+.att-msg{margin:0;font-size:16px;line-height:1.4;text-align:center}
+.att-act{display:flex;gap:8px;justify-content:center}
+.att-act button,.att-file{padding:12px 22px;border-radius:16px;background:rgba(255,255,255,.2);color:#fff;font-size:16px;cursor:pointer}
+.att-bar{height:4px;width:100%;border-radius:2px;background:rgba(255,255,255,.25);overflow:hidden;position:relative}
+.att-bar::after{content:'';position:absolute;inset:0;background:#fff;transform-origin:left;animation:attBar 5s linear forwards}
+@keyframes attBar{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+.att-today{font-size:14px;margin:6px 0}
+.att-cfg{display:flex;flex-direction:column;gap:8px;font-size:14px;margin:8px 0}
+.att-cfg label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.att-cfg select{padding:6px 8px;border-radius:10px;background:var(--bg);border:1px solid var(--line);color:inherit;font-size:14px}
