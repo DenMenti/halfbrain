@@ -681,6 +681,7 @@ function subscribe() {
     })
     .on('broadcast', { event: 'oggi' }, ({ payload }) => ogRemote(payload))
     .on('broadcast', { event: 'cine' }, ({ payload }) => cineRemote(payload))
+    .on('broadcast', { event: 'attimo' }, ({ payload }) => attRemote(payload))
     .on('broadcast', { event: 'fave' }, ({ payload }) => {
       if (payload?.id && payload.side && payload.side !== state.side) favPop(payload.id);
     })
@@ -1778,7 +1779,7 @@ async function tryUnlock() {
   $('#lock-err').textContent = '';
   b.disabled = true; b.textContent = 'Face ID…';
   try {
-    if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); setTimeout(nextAskPop, 400); }
+    if (await faceCheck()) { lock.ok = true; $('#lock').hidden = true; renderMessages(true); markRead(); setTimeout(nextAskPop, 400); setTimeout(() => attCheck(true).catch(console.error), 600); }
   } catch (e) {
     console.error(e);
     const n = e?.name || '';
@@ -1813,6 +1814,7 @@ $('#lock-pw').onsubmit = async e => {
   lock.ok = true;
   $('#lock').hidden = true;
   renderMessages(true); markRead();
+  setTimeout(() => attCheck(true).catch(console.error), 600);
 };
 $('#b-lock').onclick = async e => {
   e.stopPropagation();
@@ -2555,6 +2557,7 @@ function openChat() {
   renderMessages(true);
   markRead();
   if (!lockId() || $('#lock').hidden) setTimeout(nextAskPop, 600);
+  setTimeout(() => attCheck(true).catch(console.error), 1200);
 }
 
 /* ---------- schermata finta: Sync Agent ----------
@@ -7740,6 +7743,7 @@ const GAMES_INFO = [
     'Le faccine e le frasi veloci compaiono sullo schermo dell\'altra metà. Le frasi si cambiano con ✎. Durante una chiamata, il pulsante "🎬 Cinema" riporta in sala.',
   ] },
   { id: 'oggi', t: '☀️ Oggi', p: [
+    '◐ Attimo: una volta al giorno, a un minuto a sorpresa, arriva ◐ a tutti e due. Aprendo l\'app la fotocamera scatta da sola dopo 3, 2, 1. Quando avete scattato entrambi, vedete l\'attimo dell\'altro per 5 secondi, una volta sola; le foto restano per l\'archivio di fine anno. In ☀️ Oggi si sceglie la fascia oraria e il tempo per scattare, e si prova la fotocamera.',
     'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
     'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
     'Messaggio a orario: lo scrivi adesso e arriva in chat all\'ora che scegli, con la notifica. Fino ad allora lo vedi solo tu e puoi annullarlo.',
@@ -8144,6 +8148,7 @@ function ogSection(cls, title) {
 function oggiRender() {
   const box = $('#oggi-box');
   box.replaceChildren();
+  box.append(attSection());
   // carta del giorno
   const c = og.carta, sc = ogSection('og-carta', '🃏 Carta del giorno');
   sc.insertAdjacentHTML('beforeend', '<p class="og-prompt"></p>');
@@ -8732,4 +8737,230 @@ function cineCard(m) {
   c.innerHTML = '<b>🎬 Cinema</b><span>Tocca per entrare in sala</span>';
   c.onclick = () => cineOpen();
   return c;
+}
+/* ---- ◐ Attimo: una volta al giorno, allo stesso minuto a sorpresa per tutti e due, si scatta.
+   Aprendo l'app nella finestra, la fotocamera parte da sola: 3, 2, 1, foto. Niente seconde prove.
+   Quando avete scattato entrambi, ognuno vede la foto dell'altro per 5 secondi, una volta sola.
+   Le foto restano sul server per l'archivio di fine anno. */
+const att = { st: null, busy: false, last: 0, skip: null, offered: null, wait: null };
+const attSleep = ms => new Promise(r => setTimeout(r, ms));
+function attCan() {
+  return !!state.brain?.half_b && !state.disguised && $('#lock').hidden && !att.busy
+    && !(typeof callOn === 'function' && callOn()) && document.visibilityState === 'visible';
+}
+async function attCheck(force) {
+  if (!attCan()) return;
+  if (!force && Date.now() - att.last < 15000) return;
+  att.last = Date.now();
+  const { data, error } = await sb.rpc('attimo_state', { p_brain: state.brain.id });
+  if (error) return console.error(error);
+  att.st = data;
+  if (!data?.arrived || !attCan()) return;
+  if (data.open && !data.mine && att.skip !== data.day) return attShoot();
+  if (data.mine && data.other && !data.seen && att.offered !== data.day) {
+    att.offered = data.day;
+    pickMenu('◐ Anche l\'altra metà ha scattato il suo attimo. Lo guardi adesso? Resta 5 secondi, poi sparisce.', [
+      ['Guarda', () => attPeekAlone()],
+      ['Dopo', null, 'dim'],
+    ]);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') setTimeout(() => attCheck(true).catch(console.error), 900);
+});
+setInterval(() => attCheck(false).catch(console.error), 20000);
+function attRemote(p) {
+  if (!p || p.side === state.side) return;
+  if (att.wait) return att.wait();
+  attCheck(true).catch(console.error);
+}
+
+// la schermata dello scatto; test: prova la fotocamera senza salvare niente
+async function attShoot(test = false) {
+  att.busy = true;
+  input.blur();
+  const ov = document.createElement('div');
+  ov.className = 'att-ov';
+  ov.innerHTML = `<video playsinline muted autoplay></video><img class="att-shot" alt="" hidden>
+    <div class="att-top"><b>◐ Attimo</b><button class="att-x">${test ? 'Chiudi' : 'Salta'}</button></div>
+    <div class="att-cd"></div><div class="att-flash"></div>
+    <div class="att-bottom"><p class="att-msg"></p><div class="att-act"></div></div>`;
+  document.body.append(ov);
+  const v = ov.querySelector('video'), cd = ov.querySelector('.att-cd'), msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act');
+  let stream = null, gone = false;
+  const stop = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  const end = () => { gone = true; stop(); att.wait = null; ov.remove(); att.busy = false; };
+  const btn = (label, fn, cls = '') => { const b = document.createElement('button'); b.textContent = label; b.className = cls; b.onclick = fn; act.append(b); return b; };
+  ov.querySelector('.att-x').onclick = () => {
+    if (!test && att.st?.day) att.skip = att.st.day;
+    end();
+  };
+  const upload = async blob => {
+    ov.querySelector('.att-x').hidden = true;
+    msg.textContent = 'Salvo il tuo attimo…';
+    const path = `${state.brain.id}/attimo-${crypto.randomUUID()}.jpg`;
+    try {
+      const up = await sb.storage.from('files').upload(path, blob, { contentType: 'image/jpeg' });
+      if (up.error) throw up.error;
+      const { data, error } = await sb.rpc('attimo_shot', { p_brain: state.brain.id, p_path: path });
+      if (error) {
+        sb.storage.from('files').remove([path]).catch(() => {});
+        throw error;
+      }
+      att.st = data;
+      state.channel?.send({ type: 'broadcast', event: 'attimo', payload: { side: state.side } }).catch(() => {});
+      if (data.other) return attPeek(ov, end);
+      attWait(ov, end);
+    } catch (e) {
+      console.error(e);
+      msg.textContent = /ATTIMO_CHIUSO/.test(e?.message || '') ? 'Troppo tardi: l\'attimo di oggi si è chiuso.' : 'Non salvato: ' + errIt(e);
+      act.replaceChildren();
+      btn('Chiudi', end);
+    }
+  };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+  } catch (e) {
+    console.error(e);
+    msg.textContent = 'La fotocamera non si è aperta. Scatta con quella del telefono: conta comunque come attimo.';
+    const l = document.createElement('label');
+    l.className = 'att-file';
+    l.innerHTML = 'Scatta<input type="file" accept="image/*" capture="environment" hidden>';
+    l.querySelector('input').onchange = async ev => {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      if (test) { note('La fotocamera del telefono funziona'); return end(); }
+      act.replaceChildren();
+      try { await upload(await diceShrink(f)); } catch (err) { msg.textContent = 'Foto non leggibile'; btn('Chiudi', end); }
+    };
+    act.append(l);
+    return;
+  }
+  if (gone) return stop();
+  v.srcObject = stream;
+  await v.play().catch(() => {});
+  if (!v.videoWidth) await new Promise(r => { v.onloadedmetadata = r; setTimeout(r, 2500); });
+  msg.textContent = test ? 'Prova: niente viene salvato.' : 'Quello che hai davanti, adesso.';
+  for (const n of [3, 2, 1]) {
+    if (gone) return;
+    cd.textContent = n;
+    cd.classList.remove('pop'); void cd.offsetWidth; cd.classList.add('pop');
+    navigator.vibrate?.(25);
+    await attSleep(1000);
+  }
+  if (gone) return;
+  cd.textContent = '';
+  const w = v.videoWidth || 1280, h = v.videoHeight || 960, k = Math.min(1, 1600 / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  ov.querySelector('.att-flash').classList.add('on');
+  navigator.vibrate?.(60);
+  stop();
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+  const img = ov.querySelector('.att-shot');
+  img.src = URL.createObjectURL(blob);
+  img.hidden = false; v.hidden = true;
+  c.width = c.height = 0;
+  if (test) {
+    msg.textContent = 'La fotocamera funziona. Quando arriva ◐ farà così, e la foto si salva.';
+    btn('Chiudi', end);
+    return;
+  }
+  await upload(blob);
+}
+
+// scattato per primo: si aspetta l'altra metà fino alla chiusura della finestra
+function attWait(ov, end) {
+  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act');
+  act.replaceChildren();
+  const b = document.createElement('button'); b.textContent = 'Chiudi'; b.onclick = end; act.append(b);
+  const closes = Date.parse(att.st?.closes_at || 0);
+  const tick = () => {
+    const left = Math.max(0, Math.round((closes - Date.now()) / 1000));
+    msg.textContent = left
+      ? 'Fatto. Aspetto l\'attimo dell\'altra metà (' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ')… Se chiudi, te lo propongo quando riapri.'
+      : 'L\'altra metà non ha scattato in tempo. Il tuo attimo resta per l\'archivio.';
+    if (!left) clearInterval(t);
+  };
+  const t = setInterval(() => { if (!ov.isConnected) return clearInterval(t); tick(); }, 1000);
+  tick();
+  att.wait = () => { clearInterval(t); att.wait = null; attPeek(ov, end); };
+}
+
+// la foto dell'altra metà, 5 secondi
+async function attPeek(ov, end) {
+  const msg = ov.querySelector('.att-msg'), act = ov.querySelector('.att-act');
+  act.replaceChildren();
+  msg.textContent = 'Ecco il suo…';
+  try {
+    const { data: path, error } = await sb.rpc('attimo_peek', { p_brain: state.brain.id });
+    if (error) throw error;
+    if (!path) { msg.textContent = 'L\'hai già vista.'; await attSleep(1500); return end(); }
+    const url = await signedUrl(path);
+    if (!url) throw new Error('foto non trovata');
+    const im = ov.querySelector('.att-shot');
+    await new Promise(r => { im.onload = r; im.onerror = r; im.src = url; });
+    im.hidden = false; ov.querySelector('video').hidden = true;
+    ov.classList.add('theirs');
+    msg.textContent = 'L\'attimo dell\'altra metà';
+    const bar = document.createElement('div'); bar.className = 'att-bar'; act.append(bar);
+    navigator.vibrate?.(30);
+    await attSleep(5000);
+    im.src = ''; im.hidden = true;
+    ov.classList.remove('theirs');
+    msg.textContent = 'Sparita. Le rivedrete insieme a fine anno.';
+    act.replaceChildren();
+    await attSleep(1800);
+    end();
+  } catch (e) { console.error(e); msg.textContent = 'Non riuscito: ' + errIt(e); await attSleep(2000); end(); }
+}
+function attPeekAlone() {
+  if (att.busy) return;
+  att.busy = true;
+  const ov = document.createElement('div');
+  ov.className = 'att-ov';
+  ov.innerHTML = `<img class="att-shot" alt="" hidden><video hidden></video><div class="att-top"><b>◐ Attimo</b></div><div class="att-cd"></div><div class="att-flash"></div><div class="att-bottom"><p class="att-msg"></p><div class="att-act"></div></div>`;
+  document.body.append(ov);
+  attPeek(ov, () => { ov.remove(); att.busy = false; });
+}
+
+// in ☀️ Oggi: come funziona, le impostazioni e la prova della fotocamera
+function attSection() {
+  const s = ogSection('og-att', '◐ Attimo');
+  s.insertAdjacentHTML('beforeend', '<p class="og-wait">Carico…</p>');
+  sb.rpc('attimo_state', { p_brain: state.brain.id }).then(({ data, error }) => {
+    if (error) { s.querySelector('.og-wait').textContent = 'Non caricato: ' + errIt(error); return; }
+    att.st = data;
+    const c = data.cfg, hours = (sel, from, to) => { for (let h = from; h <= to; h++) sel.add(new Option(String(h).padStart(2, '0') + ':00', h)); };
+    s.querySelector('.og-wait').remove();
+    s.insertAdjacentHTML('beforeend', `<p class="og-prompt att-info"></p>
+      <p class="att-today"></p>
+      <div class="att-cfg">
+        <label><input type="checkbox" class="att-on"> Attivo</label>
+        <label>Tra le <select class="att-from"></select> e le <select class="att-to"></select></label>
+        <label>Tempo per scattare <select class="att-win"><option value="1">1 minuto</option><option value="5">5 minuti</option><option value="15">15 minuti</option></select></label>
+      </div>
+      <div class="og-chips"><button type="button" class="att-test">Prova la fotocamera</button><button type="button" class="att-now" hidden>Scatta ora</button></div>`);
+    s.querySelector('.att-info').textContent = 'Una volta al giorno, a un minuto a sorpresa, a tutti e due arriva ◐. Aprendo l\'app la fotocamera scatta da sola dopo 3, 2, 1: quello che hai davanti, senza rifarla. Quando avete scattato entrambi, ognuno vede l\'attimo dell\'altro per 5 secondi. Poi le foto restano per l\'archivio di fine anno.';
+    const today = s.querySelector('.att-today');
+    today.textContent = 'Quest\'anno: ' + data.count + (data.count === 1 ? ' attimo' : ' attimi') + '. '
+      + (!data.arrived ? 'Quello di oggi deve ancora arrivare.'
+        : data.mine ? 'Oggi hai già scattato.' : data.open ? 'L\'attimo di oggi è aperto adesso!' : 'Quello di oggi è passato.');
+    const on = s.querySelector('.att-on'), fr = s.querySelector('.att-from'), to = s.querySelector('.att-to'), win = s.querySelector('.att-win');
+    hours(fr, 0, 23); hours(to, 1, 24);
+    on.checked = c.enabled; fr.value = c.from_h; to.value = c.to_h; win.value = c.window_min;
+    const save = async () => {
+      if (+to.value <= +fr.value) { to.value = Math.min(24, +fr.value + 1); }
+      const { error: e2 } = await sb.from('attimo_cfg').upsert({ brain_id: state.brain.id, enabled: on.checked, from_h: +fr.value, to_h: +to.value, window_min: +win.value, updated_at: new Date().toISOString() });
+      if (e2) return note('Non salvato: ' + errIt(e2));
+      note(on.checked ? 'Salvato: vale da domani, per tutti e due' : 'Attimo spento per tutti e due');
+    };
+    [on, fr, to, win].forEach(x => x.onchange = save);
+    s.querySelector('.att-test').onclick = () => attShoot(true);
+    const now = s.querySelector('.att-now');
+    now.hidden = !(data.arrived && data.open && !data.mine);
+    now.onclick = () => { att.skip = null; attShoot(); };
+  });
+  return s;
 }
