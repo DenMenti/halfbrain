@@ -768,14 +768,14 @@ async function resubscribe() {
   subscribe();
 }
 
-// Rete di sicurezza: con la chat aperta, ogni 8 secondi si controlla il server.
+// Rete di sicurezza: con la chat aperta, ogni 20 secondi si controlla il server (il resto arriva in tempo reale).
 setInterval(async () => {
   if (document.visibilityState !== 'visible' || !state.brain?.half_b) return;
   if (!$('#s-chat').classList.contains('active')) return;
   await Promise.all([loadMessages(), loadReactions(), loadStories()]);
   renderMessages();
   markRead();
-}, 8000);
+}, 20000);
 
 function onStatus(p) {
   if (p.new.side === state.side) state.myOn = p.new.available;
@@ -1387,13 +1387,52 @@ async function mediaUrl(m) {
   } catch (e) { console.error(e); }
   return signedUrl(m.file_path);
 }
-async function signedUrl(path) {
-  if (state.urls.has(path)) return state.urls.get(path);
-  const { data, error } = await sb.storage.from('files').createSignedUrl(path, 3600);
-  if (error) return null;
-  state.urls.set(path, data.signedUrl);
-  return data.signedUrl;
+// I file sul server hanno nomi unici e non cambiano: si scaricano una volta sola e restano
+// in una cache del telefono (Cache Storage). Così riaprire l'app o una storia non consuma traffico.
+const MEDIA_CACHE = 'hb-media-v1';
+const mediaPending = new Map();
+async function cachedMedia(bucket, path) {
+  const key = 'https://hb-media.local/' + bucket + '/' + path;
+  const mem = bucket + ':' + path;
+  if (state.urls.has(mem)) return state.urls.get(mem);
+  if (mediaPending.has(mem)) return mediaPending.get(mem);
+  const job = (async () => {
+    let c = null;
+    try { c = 'caches' in self ? await caches.open(MEDIA_CACHE) : null; } catch { c = null; }
+    try {
+      const hit = c && await c.match(key);
+      if (hit) { const u = URL.createObjectURL(await hit.blob()); state.urls.set(mem, u); return u; }
+    } catch (e) { console.error(e); }
+    const { data, error } = await sb.storage.from(bucket).createSignedUrl(path, 3600);
+    if (error || !data?.signedUrl) return null;
+    if (!c) { state.urls.set(mem, data.signedUrl); return data.signedUrl; }
+    try {
+      const res = await fetch(data.signedUrl);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      c.put(key, new Response(blob, { headers: { 'content-type': blob.type || res.headers.get('content-type') || 'application/octet-stream' } }))
+        .then(() => mediaPrune(c)).catch(() => {});
+      const u = URL.createObjectURL(blob);
+      state.urls.set(mem, u);
+      return u;
+    } catch (e) {
+      console.error(e);
+      state.urls.set(mem, data.signedUrl);
+      return data.signedUrl;
+    }
+  })().finally(() => mediaPending.delete(mem));
+  mediaPending.set(mem, job);
+  return job;
 }
+// la cache tiene al massimo 400 file: i più vecchi escono per primi
+let mediaPruneAt = 0;
+async function mediaPrune(c) {
+  if (Date.now() - mediaPruneAt < 60e3) return;
+  mediaPruneAt = Date.now();
+  const keys = await c.keys();
+  if (keys.length > 400) await Promise.all(keys.slice(0, keys.length - 400).map(k => c.delete(k)));
+}
+function signedUrl(path) { return cachedMedia('files', path); }
 
 async function download(m) {
   const { data, error } = await sb.storage.from('files')
@@ -3168,6 +3207,17 @@ async function bkRemoteTag() {
 function bkTagGet() { try { return localStorage.getItem('hb-bk-tag-' + bkName()) || ''; } catch { return ''; } }
 function bkTagSet(t) { try { localStorage.setItem('hb-bk-tag-' + bkName(), t); } catch { /* niente */ } }
 const bkStore = () => sb.storage.from('backups');
+// un media che su questo dispositivo non si riesce a tenere si riprova al massimo una volta al giorno
+function bkRetryOk(id) {
+  let m = {};
+  try { m = JSON.parse(localStorage.getItem('hb-bk-retry') || '{}'); } catch { m = {}; }
+  const now = Date.now();
+  if (now - (m[id] || 0) < 24 * 3600e3) return false;
+  m[id] = now;
+  for (const k of Object.keys(m)) if (now - m[k] > 7 * 24 * 3600e3) delete m[k];
+  try { localStorage.setItem('hb-bk-retry', JSON.stringify(m)); } catch { /* niente */ }
+  return true;
+}
 async function bkMedia(id) {
   const { data } = await bkStore().download(`${bkName()}/m/${encodeURIComponent(id)}.bin`);
   return data ? bkDec(await data.arrayBuffer()) : null;
@@ -3238,7 +3288,7 @@ async function bkRun() {
           changed = true;
         }
         // salvato ma col media mancante su questo dispositivo (download fallito prima): si riprova
-        if (lr && lr.saved && !lr.has && rr.bk_media) {
+        if (lr && lr.saved && !lr.has && rr.bk_media && bkRetryOk(rr.id)) {
           const full = await arcReq('readonly', st => st.get(rr.id)).catch(() => null);
           const d = full && !full.data ? await bkMedia(rr.id).catch(() => null) : null;
           if (d) { full.data = d; full.expired = false; await arcReq('readwrite', st => st.put(full)); lr.has = true; changed = true; }
@@ -3490,8 +3540,13 @@ function arcPump() {
             if (u) rec.data = await (await fetch(u)).arrayBuffer();
           } catch (e) { console.error(e); }
         }
-        try { await arcReq('readwrite', st => st.put(rec)); arc.ids.add(m.id); }
-        catch (e) { console.error(e); }
+        try { await arcReq('readwrite', st => st.put(rec)); }
+        catch (e) {
+          // spazio pieno o altro: si salva almeno il testo, senza il file
+          console.error(e);
+          if (rec.data) { rec.data = null; await arcReq('readwrite', st => st.put(rec)).catch(console.error); }
+        }
+        arc.ids.add(m.id);   // in ogni caso non si riprova a ogni controllo (prima riscaricava il file ogni 8 secondi)
       }
     } finally { arc.running = null; }
   })();
@@ -6191,8 +6246,8 @@ async function wrShow() {
     if (u && img.isConnected) img.src = u;
   }
   for (const img of el.querySelectorAll('img.wr-ph[data-path]')) {
-    const { data } = await sb.storage.from('capsules').createSignedUrl(decodeURIComponent(img.dataset.path), 3600);
-    if (data?.signedUrl && img.isConnected) img.src = data.signedUrl;
+    const u = await cachedMedia('capsules', decodeURIComponent(img.dataset.path));
+    if (u && img.isConnected) img.src = u;
   }
 }
 function wrClose() { $('#wr').hidden = true; $('#wr-slide').innerHTML = ''; }
@@ -9000,7 +9055,7 @@ async function attPeek(ov, end) {
     const { data: path, error } = await sb.rpc('attimo_peek', { p_brain: state.brain.id });
     if (error) throw error;
     if (!path) { msg.textContent = attT('seen', d); await attSleep(1500); return end(); }
-    const url = await signedUrl(path);
+    const url = (await sb.storage.from('files').createSignedUrl(path, 60)).data?.signedUrl;   // l'Attimo non resta nella cache
     if (!url) throw new Error('foto non trovata');
     const im = ov.querySelector('.att-shot');
     await new Promise(r => { im.onload = r; im.onerror = r; im.src = url; });
