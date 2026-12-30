@@ -7841,7 +7841,7 @@ const GAMES_INFO = [
   ] },
   { id: 'oggi', t: '☀️ Oggi', p: [
     '◐ Attimo: una volta al giorno, a un minuto a sorpresa, arriva ◐ a tutti e due. Aprendo l\'app la fotocamera scatta da sola dopo 3, 2, 1. Quando avete scattato entrambi, vedete l\'attimo dell\'altro per 5 secondi, una volta sola; le foto restano per l\'archivio di fine anno. In ☀️ Oggi si sceglie la fascia oraria e il tempo per scattare, e si prova la fotocamera.',
-    'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
+    'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi. Finché l\'altra metà non ha risposto puoi modificare la tua con ✎.',
     'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
     'Con ✎ in alto personalizzi carte, temi e frasi: se create mazzi vostri, sostituiscono quelli standard.',
   ] },
@@ -8071,7 +8071,7 @@ $('#lists-add').onsubmit = async e => {
 const OGGI = {
   carta: {
     emoji: '🃏', name: 'Carta del giorno', pre: '',
-    rule: 'Ogni giorno la stessa carta per tutti e due. Rispondi quando vuoi: la risposta dell\'altra metà si scopre quando avete risposto entrambi.',
+    rule: 'Ogni giorno la stessa carta per tutti e due. Rispondi quando vuoi: la risposta dell\'altra metà si scopre quando avete risposto entrambi. Finché l\'altra metà non risponde puoi ancora modificarla.',
     items: [
       'Qual è stato il momento più bello della tua giornata?',
       'Una cosa che ti ha fatto pensare a me oggi.',
@@ -8248,21 +8248,35 @@ function oggiRender() {
   const c = og.carta, sc = ogSection('og-carta', '🃏 Carta del giorno');
   sc.insertAdjacentHTML('beforeend', '<p class="og-prompt"></p>');
   sc.querySelector('.og-prompt').textContent = c.prompt;
+  const answerForm = (prev) => {
+    sc.querySelector('.og-ans.mine')?.remove();
+    sc.querySelector('.og-prompt').insertAdjacentHTML('afterend', `<form class="og-form"><textarea maxlength="1000" rows="3" placeholder="La tua risposta…"></textarea><div class="og-row">${prev != null ? '<button type="button" class="og-cancel">Annulla</button>' : ''}<button>${prev != null ? 'Salva' : 'Rispondi'}</button></div></form>`);
+    const f = sc.querySelector('form'), ta = f.querySelector('textarea');
+    if (prev != null) { ta.value = prev; setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0); }
+    const cn = f.querySelector('.og-cancel'); if (cn) cn.onclick = () => oggiRender();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const t = ta.value.trim();
+      if (!t) return;
+      if (prev != null && t === prev.trim()) return oggiRender();
+      e.submitter && (e.submitter.disabled = true);
+      const { data, error } = await sb.rpc('day_answer', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_text: t, p_photo: null });
+      if (error) {
+        if (e.submitter) e.submitter.disabled = false;
+        if (/MODIFICA_CHIUSA/.test(error.message || '')) { note('L\'altra metà ha appena risposto: la tua resta com\'era'); return ogRefresh(); }
+        return note('Non salvata: ' + errIt(error));
+      }
+      og.carta = data; ogPing(); oggiRender();
+    };
+  };
   if (c.mine) {
     sc.insertAdjacentHTML('beforeend', '<div class="og-ans mine"><em>Tu</em><p></p></div>');
     sc.querySelector('.og-ans.mine p').textContent = c.mine.text || '—';
-  } else {
-    sc.insertAdjacentHTML('beforeend', '<form class="og-form"><textarea maxlength="1000" rows="3" placeholder="La tua risposta…"></textarea><button>Rispondi</button></form>');
-    sc.querySelector('form').onsubmit = async e => {
-      e.preventDefault();
-      const t = sc.querySelector('textarea').value.trim();
-      if (!t) return;
-      e.submitter && (e.submitter.disabled = true);
-      const { data, error } = await sb.rpc('day_answer', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_text: t, p_photo: null });
-      if (error) { if (e.submitter) e.submitter.disabled = false; return note('Non salvata: ' + errIt(error)); }
-      og.carta = data; ogPing(); oggiRender();
-    };
-  }
+    if (!c.other_done) {
+      sc.querySelector('.og-ans.mine').insertAdjacentHTML('beforeend', '<button type="button" class="og-edit">✎ Modifica · finché l\'altra metà non risponde</button>');
+      sc.querySelector('.og-edit').onclick = () => answerForm(c.mine.text || '');
+    }
+  } else answerForm(null);
   if (c.other) {
     sc.insertAdjacentHTML('beforeend', '<div class="og-ans other"><em>L\'altra metà</em><p></p></div>');
     sc.querySelector('.og-ans.other p').textContent = c.other.text || '—';
@@ -8300,6 +8314,10 @@ function oggiRender() {
   box.append(sf);
 }
 // all'altra metà, se ha la pagina aperta, la carta si aggiorna da sola
+function ogRefresh() {
+  sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_prompt: ogPick('carta', og.day) })
+    .then(({ data }) => { if (data) og.carta = data; oggiRender(); }).catch(() => oggiRender());
+}
 function ogPing() { state.channel?.send({ type: 'broadcast', event: 'oggi', payload: { side: state.side } }).catch(() => {}); }
 function ogRemote(p) {
   if (!p || p.side === state.side || !og.open || !$('#s-oggi').classList.contains('active')) return;
