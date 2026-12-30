@@ -1143,3 +1143,4 @@ textarea{flex:1;min-width:0;resize:none;max-height:120px;min-height:40px;padding
 .wr-tap{align-items:center;text-align:center}
 .wr-tap-ic{font-size:64px;line-height:1;color:#e0a458}
 .wr-tap-st{min-height:1.4em;font-size:15px;color:#f3e6d6;margin:4px 0}
+.og-shot.edit{background:none;color:var(--on);padding:4px 0;font-size:13px}
