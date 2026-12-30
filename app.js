@@ -7897,7 +7897,7 @@ const GAMES_INFO = [
   { id: 'oggi', t: '☀️ Oggi', p: [
     '◐ Attimo: una volta al giorno, a un minuto a sorpresa, arriva ◐ a tutti e due. Aprendo l\'app la fotocamera scatta da sola dopo 3, 2, 1. Quando avete scattato entrambi, vedete l\'attimo dell\'altro per 5 secondi, una volta sola; le foto restano per l\'archivio di fine anno. In ☀️ Oggi si sceglie la fascia oraria e il tempo per scattare, e si prova la fotocamera.',
     'Dal menu, ☀️ Oggi. Carta del giorno: la stessa per tutti e due ogni giorno; la risposta dell\'altra metà si scopre quando avete risposto entrambi. Finché l\'altra metà non ha risposto puoi modificare la tua con ✎.',
-    'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due.',
+    'Caccia alla foto: un tema al giorno; la foto dell\'altra metà si vede quando l\'avete mandata tutti e due. Finché l\'altra metà non ha mandato la sua puoi cambiare la tua.',
     'Con ✎ in alto personalizzi carte, temi e frasi: se create mazzi vostri, sostituiscono quelli standard.',
   ] },
   { id: 'serata', t: '🥃 Serata · giochi da bere', p: [
@@ -8212,7 +8212,7 @@ const OGGI = {
   },
   foto: {
     emoji: '📸', name: 'Caccia alla foto', pre: '',
-    rule: 'Ogni giorno un tema uguale per tutti e due. Scatta la tua foto: quella dell\'altra metà si scopre quando le avete mandate entrambi.',
+    rule: 'Ogni giorno un tema uguale per tutti e due. Scatta la tua foto: quella dell\'altra metà si scopre quando le avete mandate entrambi. Finché l\'altra metà non manda la sua puoi cambiarla.',
     items: [
       'Qualcosa di rosso.', 'La vista dalla tua finestra adesso.', 'Le tue mani.', 'Le tue labbra.', 'Dove sei in questo momento.',
       'Una cosa che ti fa pensare a me.', 'Il tuo sorriso di oggi.', 'Qualcosa di morbido.', 'Le tue scarpe di oggi.', 'Il cielo sopra di te.',
@@ -8351,18 +8351,28 @@ function oggiRender() {
   };
   if (f.mine?.photo) pic('Tu', f.mine.photo);
   if (f.other?.photo) pic('L\'altra metà', f.other.photo);
-  if (!f.mine?.photo) {
-    sf.insertAdjacentHTML('beforeend', '<label class="og-shot">Scatta o scegli la foto<input type="file" accept="image/*" hidden></label>');
+  // si può cambiare la propria foto finché l'altra metà non ha mandato la sua
+  if (!f.mine?.photo || !f.other_done) {
+    const prev = f.mine?.photo || null;
+    sf.insertAdjacentHTML('beforeend', `<label class="og-shot">${prev ? '✎ Cambia foto · finché l\'altra metà non manda la sua' : 'Scatta o scegli la foto'}<input type="file" accept="image/*" hidden></label>`);
+    if (prev) sf.querySelector('.og-shot').classList.add('edit');
     sf.querySelector('input').onchange = async e => {
       const file = e.target.files?.[0];
       if (!file) return;
       note('Carico la foto…');
+      let path = null;
       try {
-        const path = await dicePutPhoto(file);
+        path = await dicePutPhoto(file);
         const { data, error } = await sb.rpc('day_answer', { p_brain: state.brain.id, p_day: og.day, p_kind: 'foto', p_text: '', p_photo: path });
         if (error) throw error;
+        if (prev && prev !== path) sb.storage.from('files').remove([prev]).catch(() => {});
         og.foto = data; ogPing(); oggiRender();
-      } catch (err) { console.error(err); note('Foto non caricata: ' + errIt(err)); }
+      } catch (err) {
+        console.error(err);
+        if (path) sb.storage.from('files').remove([path]).catch(() => {});
+        if (/MODIFICA_CHIUSA/.test(err?.message || '')) { note('L\'altra metà ha appena mandato la sua: la tua resta com\'era'); return ogRefresh(); }
+        note('Foto non caricata: ' + errIt(err));
+      }
     };
   }
   if (!f.other) sf.insertAdjacentHTML('beforeend', `<p class="og-wait">${f.other_done ? 'L\'altra metà ha già mandato la sua: manda la tua per vederla.' : 'L\'altra metà non ha ancora mandato la sua.'}</p>`);
@@ -8370,8 +8380,8 @@ function oggiRender() {
 }
 // all'altra metà, se ha la pagina aperta, la carta si aggiorna da sola
 function ogRefresh() {
-  sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: 'carta', p_prompt: ogPick('carta', og.day) })
-    .then(({ data }) => { if (data) og.carta = data; oggiRender(); }).catch(() => oggiRender());
+  Promise.all(['carta', 'foto'].map(k => sb.rpc('day_get', { p_brain: state.brain.id, p_day: og.day, p_kind: k, p_prompt: ogPick(k, og.day) })))
+    .then(([c, f]) => { if (c.data) og.carta = c.data; if (f.data) og.foto = f.data; oggiRender(); }).catch(() => oggiRender());
 }
 function ogPing() { state.channel?.send({ type: 'broadcast', event: 'oggi', payload: { side: state.side } }).catch(() => {}); }
 function ogRemote(p) {
