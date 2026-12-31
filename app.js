@@ -8346,7 +8346,8 @@ function oggiRender() {
     const d = document.createElement('figure');
     d.innerHTML = '<img alt=""><figcaption></figcaption>';
     d.querySelector('figcaption').textContent = who;
-    signedUrl(path).then(u => { if (u) { const im = d.querySelector('img'); im.src = u; im.onclick = () => openViewer(u, null); } });
+    const name = `caccia-${og.day}-${who === 'Tu' ? 'mia' : 'sua'}.jpg`;
+    signedUrl(path).then(u => { if (u) { const im = d.querySelector('img'); im.src = u; im.onclick = () => openViewer(u, () => ogSavePic(u, name), false, { label: 'Salva' }); } });
     pics.append(d);
   };
   if (f.mine?.photo) pic('Tu', f.mine.photo);
@@ -8377,6 +8378,20 @@ function oggiRender() {
   }
   if (!f.other) sf.insertAdjacentHTML('beforeend', `<p class="og-wait">${f.other_done ? 'L\'altra metà ha già mandato la sua: manda la tua per vederla.' : 'L\'altra metà non ha ancora mandato la sua.'}</p>`);
   box.append(sf);
+}
+// salvare una foto della Caccia sul telefono: su iPhone/Android si apre il foglio di condivisione
+// ("Salva immagine"), sul computer si scarica
+async function ogSavePic(url, name) {
+  try {
+    const blob = await (await fetch(url)).blob();
+    const f = new File([blob], name, { type: blob.type || 'image/jpeg' });
+    if (navigator.canShare?.({ files: [f] })) {
+      await navigator.share({ files: [f] }).catch(e => { if (e?.name !== 'AbortError') throw e; });
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+  } catch (e) { console.error(e); note('Foto non salvata: ' + errIt(e)); }
 }
 // all'altra metà, se ha la pagina aperta, la carta si aggiorna da sola
 function ogRefresh() {
