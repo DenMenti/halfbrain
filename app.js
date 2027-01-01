@@ -3153,7 +3153,7 @@ async function bkDec(buf) {
 const bkUpKey = () => 'hb-bk-up-' + bkName();
 function bkUp() { try { return new Set(JSON.parse(localStorage.getItem(bkUpKey()) || '[]')); } catch { return new Set(); } }
 function bkUpSave(set) { try { localStorage.setItem(bkUpKey(), JSON.stringify([...set])); } catch { /* niente */ } }
-function bkSoon(wait = 15000) {
+function bkSoon(wait = 120000) {   // 2 minuti: più messaggi di fila vanno in un solo salvataggio
   if (!bkName() || bk.syncing) return;
   if (bk.key?.for !== bkName()) { bkKey().then(k => { if (k) bkSoon(wait); }).catch(() => {}); return; }
   if (!bk.key.k) return;
@@ -3320,7 +3320,13 @@ async function bkRun() {
       let last = null;
       try { last = JSON.parse(localStorage.getItem('hb-bk-last-' + bkName()) || 'null'); } catch { /* niente */ }
       let at = remote?.at || new Date().toISOString();
-      if (!(last?.sig === sig && remote?.at === last?.at)) {
+      // se dopo l'unione l'indice è uguale a quello già sul server (capita quando un altro dispositivo
+      // ha appena salvato gli stessi messaggi), non si riscrive: prima ogni messaggio faceva rimbalzare
+      // l'indice da 2 MB tra tutti i dispositivi
+      const rsig = remote?.recs ? `${remote.recs.length}|${remote.recs.reduce((n, r) => n + (r.saved ? 1 : 0), 0)}|${remote.recs.reduce((n, r) => n + (r.saved_at || 0), 0)}|${(remote.del || []).length}|${[...remote.recs].sort((x, y) => x.id < y.id ? -1 : 1).at(-1)?.id || ''}` : null;
+      const rmed = new Set((remote?.recs || []).filter(r => r.bk_media).map(r => r.id));
+      const sameAsRemote = rsig === sig && [...want].every(id => rmed.has(id));
+      if (!sameAsRemote && !(last?.sig === sig && remote?.at === last?.at)) {
         at = new Date().toISOString();
         const idx = { v: 2, at, recs, del: tombList };
         const { error } = await bkStore().upload(`${bkName()}/index.bin`, await bkEnc(new TextEncoder().encode(JSON.stringify(idx))), { upsert: true, contentType: 'application/octet-stream' });
